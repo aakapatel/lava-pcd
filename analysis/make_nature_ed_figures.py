@@ -72,6 +72,7 @@ from make_figures import skylight_bands  # noqa: E402
 OUT = Path(os.environ["ANALYSIS_OUT"])
 OUT_LEGACY = ROOT / "analysis_out"          # 4-DOF baseline + Ed transforms
 OUT_ED = ROOT / "analysis_out_ed"           # mission_evidence.json
+OUT10 = ROOT / "analysis_out_v10"           # ceiling_offset_stations.py outputs
 FIGS = ROOT / "analysis_out_v10" / "figures_nature"
 RASTERS = Path(os.environ.get("ED_RASTER_DIR", str(
     ROOT.parent / "_Nature__Autonomous_aerial_reconnaissance_of_a_basaltic_"
@@ -102,6 +103,9 @@ MPL_CYCLE = [MPL["blue"], MPL["orange"], MPL["green"], "#d62728", "#9467bd",
 ED4_CLASS_COLOUR = {"intact": MPL["green"], "skylight": MPL["orange"],
                     "multipass": "#7f7f7f", "inconsistent": "#d62728"}
 FONT = "Nimbus Sans"
+# the overburden analysis' own systematic registration uncertainty, drawn
+# as the +/-1.5 m band on Fig. 2c (reg_two_slam) for scale
+PN = json.loads((OUT / "paper_numbers.json").read_text())
 
 plt.rcParams.update({
     "font.family": "sans-serif", "font.sans-serif": [FONT],
@@ -641,27 +645,44 @@ def reg_ceiling_two_solutions(ax):
     ax.legend(loc="upper left", ncols=3, columnspacing=1.0)
 
 
-def reg_two_slam(ax, chain):
+def reg_two_slam(ax, chain=None):
     """Ceiling offset between the onboard (DLIO) and offline (FAST-LIO)
-    reconstructions of the principal flight: a line plot of the mean with
+    reconstructions of the principal flight, on the v9 centreline's own s
+    axis (the same axis Figs. 3 and 4 use; the same physical place is
+    s = 219 m here and s = 194 m in Fig. 3b): a line plot of the mean with
     the standard deviation as a faint band, as asked. The per-station
     series (from analysis/ceiling_offset_stations.py, which repeats the
-    validation block of chain_flf_to_ed.py without re-running its GICP
-    solve) is drawn as a thin, light line behind it; the four 80 m zone
-    means and standard deviations archived in transform_flf_ed_chain.json
-    are drawn as a single line joining the zone centres, with the +/-1
-    s.d. band joined the same way between zones (not a stepped/disjoint
-    rendering), each zone checked against the per-station table by
-    ceiling_offset_stations.py itself."""
+    validation block of chain_flf_to_ed.py on the v9 centreline, without
+    re-running its GICP solve) is drawn as a thin, light line behind it;
+    the four 80 m zone means and standard deviations in
+    analysis_out_v10/ceiling_offset_zones_v9.json (written by the same
+    script) are drawn as a single line joining the zone centres, with the
+    +/-1 s.d. band joined the same way between zones (not a
+    stepped/disjoint rendering). A sparse tail of stray returns above the
+    roof in the offline map, present only between about s = 192 and 202 m,
+    pulls the 99th-percentile ceiling down there by up to 2 m; this is a
+    known artefact of the offline map at those stations (absent from the
+    onboard map and from the second flight) and is left in the plot, not
+    removed. The +/-1.5 m registration band (paper_numbers.json
+    reg_sigma_tau_m, the systematic uncertainty of the overburden
+    analysis) is drawn as two light dashed lines, so the panel reads as
+    "onboard and offline agree well within the uncertainty the overburden
+    result already carries", not as a claim of some other accuracy.
+    `chain` is accepted but unused; kept so existing call sites do not need
+    to change."""
     stations = ROOT / "analysis_out_v10" / "ceiling_offset_stations.csv"
+    zones_path = ROOT / "analysis_out_v10" / "ceiling_offset_zones_v9.json"
     if not stations.exists():
         raise FileNotFoundError(f"{stations} missing; run "
+                                "analysis/ceiling_offset_stations.py first")
+    if not zones_path.exists():
+        raise FileNotFoundError(f"{zones_path} missing; run "
                                 "analysis/ceiling_offset_stations.py first")
     rows = list(csv.DictReader(open(stations)))
     s = np.array([float(r["s"]) for r in rows])
     dz = np.array([float(r["dz"]) if r["dz"] else np.nan for r in rows])
     ax.plot(s, dz, lw=0.9, color=C["tube"], alpha=0.55, zorder=1)
-    zones = chain["ceiling_offset_validation"]
+    zones = json.loads(zones_path.read_text())["zones"]
     mids, means, stds = [], [], []
     for k, v in sorted(zones.items(), key=lambda kv: float(kv[0][1:].split("-")[0])):
         lo, hi = (float(q) for q in k[1:].split("-"))
@@ -672,7 +693,16 @@ def reg_two_slam(ax, chain):
     ax.plot(mids, means, lw=1.5, color=C["envelope"], marker="o", ms=3,
             zorder=4)
     ax.axhline(0, color="0.5", lw=0.6, ls="--")
-    ax.set_ylim(-1.5, 1.5)
+
+    sigma_tau = PN["reg_sigma_tau_m"]
+    assert abs(sigma_tau - 1.5) < 0.05, sigma_tau
+    reg_lw, reg_ls, reg_color = 0.7, (0, (4, 2)), "0.4"
+    ax.axhline(sigma_tau, color=reg_color, lw=reg_lw, ls=reg_ls, zorder=3)
+    ax.axhline(-sigma_tau, color=reg_color, lw=reg_lw, ls=reg_ls, zorder=3)
+
+    ylim = 1.1 * max(np.nanmax(np.abs(dz)), float(np.max(np.abs(means) + stds)),
+                     sigma_tau)
+    ax.set_ylim(-ylim, ylim)
     ax.set_xlabel("Distance along tube $s$ (m)")
     # sign as in chain_flf_to_ed.py: p99 ceiling of DLIO minus FAST-LIO
     ax.set_ylabel("Ceiling, onboard minus\noffline map (m)")
@@ -680,8 +710,10 @@ def reg_two_slam(ax, chain):
                       label="Per-station offset"),
                Line2D([], [], lw=1.5, color=C["envelope"], marker="o", ms=3,
                       label="Mean of 80 m zones"),
-               Patch(facecolor=C["envelope"], alpha=0.15, label="Zone ±1 s.d.")]
-    ax.legend(handles=handles, loc="upper left", ncols=3, fontsize=5.5,
+               Patch(facecolor=C["envelope"], alpha=0.15, label="Zone ±1 s.d."),
+               Line2D([], [], lw=reg_lw, ls=reg_ls, color=reg_color,
+                      label="±1.5 m registration band")]
+    ax.legend(handles=handles, loc="upper left", ncols=2, fontsize=5.5,
               columnspacing=1.0, handletextpad=0.4, handlelength=1.4)
 
 

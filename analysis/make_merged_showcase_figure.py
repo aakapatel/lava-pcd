@@ -31,6 +31,7 @@ import matplotlib.patheffects as pe
 import numpy as np
 from matplotlib.colors import LightSource, ListedColormap, Normalize
 from matplotlib.patches import Ellipse
+from scipy.ndimage import distance_transform_edt
 from scipy.spatial import cKDTree
 
 from lava_pcd.io.pcd_reader import BinaryPcdReader
@@ -122,6 +123,25 @@ def dem_at(x, y):
     return DEMZ[ix, iy]
 
 
+def dem_at_bilinear(x, y):
+    """DEM elevation at (x, y), bilinearly interpolated between the four
+    surrounding DEM_NPZ grid points, instead of dem_at's nearest-cell
+    lookup. Used only for the fine-grid overburden overlay in panel_b
+    (the cell centre needs a smooth DEM sample at sub-cell precision,
+    unlike the coarse pre-filter elsewhere, which does not)."""
+    fx = np.clip((x - XMIN) / RES, 0, NX - 1)
+    fy = np.clip((y - YMIN) / RES, 0, NY - 1)
+    ix0 = np.clip(fx.astype(np.int64), 0, NX - 2)
+    iy0 = np.clip(fy.astype(np.int64), 0, NY - 2)
+    tx, ty = fx - ix0, fy - iy0
+    z00 = DEMZ[ix0, iy0]
+    z10 = DEMZ[ix0 + 1, iy0]
+    z01 = DEMZ[ix0, iy0 + 1]
+    z11 = DEMZ[ix0 + 1, iy0 + 1]
+    return (z00 * (1 - tx) * (1 - ty) + z10 * tx * (1 - ty)
+            + z01 * (1 - tx) * ty + z11 * tx * ty)
+
+
 # ------------------------------------------------------------------- panel b
 def panel_b(ax, background=None, sky_style="blue", panel_width_mm=None,
            bg_step=0.08):
@@ -174,37 +194,111 @@ def panel_b(ax, background=None, sky_style="blue", panel_width_mm=None,
         ax.imshow(hs, cmap="gray", vmin=0, vmax=1.35, origin="lower",
                   extent=[gx[0], gx[-1], gy[0], gy[-1]], interpolation="bilinear")
 
-    # per-cell roof thickness from the FAST-LIO tube ceiling under the DEM
+    # per-cell overburden from the FAST-LIO tube ceiling under the DEM, on a
+    # fine grid instead of the 1 m statistic grid above (which, at this
+    # panel's print size, rasterised the orange-to-purple overlay at a
+    # visibly coarser pixel than the now true-colour orthomosaic beneath
+    # it). Candidate cell sizes are judged by two things: the fraction of
+    # populated cells that still carry >=3 ceiling returns (the same
+    # "at least 3 points" floor the 1 m statistic used, loosened from this
+    # panel's old >=4 only because a smaller cell sees fewer points by
+    # construction), and the print dpi this cell size implies at the given
+    # panel width (a 300 dpi floor, matching every other raster in the
+    # figure). 0.2 m is the default; 0.1 m is used instead only when the
+    # point density supports it over most of the roof, printed below.
     txyz, _ = load_xyz_rgb(TUBE_PCD)
     tzdem = dem_at(txyz[:, 0], txyz[:, 1])
     below = txyz[:, 2] < tzdem - 0.3
     txyz = txyz[below]
     trx, try_ = rot(txyz[:, 0], txyz[:, 1])
-    ix = ((trx - gx[0]) / 1.0).astype(np.int64)
-    iy = ((try_ - gy[0]) / 1.0).astype(np.int64)
-    ok = (ix >= 0) & (ix < len(gx)) & (iy >= 0) & (iy < len(gy))
-    ceil = np.full(GX.shape, -np.inf)
-    np.maximum.at(ceil, (iy[ok], ix[ok]), txyz[ok, 2])
-    cnt = np.zeros(GX.shape)
-    np.add.at(cnt, (iy[ok], ix[ok]), 1.0)
-    tau_cell = Z - ceil
-    tau_cell[(cnt < 4) | ~np.isfinite(tau_cell)] = np.nan
+
+    def _diagnose(cell):
+        gxc = np.arange(gx[0], gx[-1], cell)
+        gyc = np.arange(gy[0], gy[-1], cell)
+        ixc = ((trx - gxc[0]) / cell).astype(np.int64)
+        iyc = ((try_ - gyc[0]) / cell).astype(np.int64)
+        okc = (ixc >= 0) & (ixc < len(gxc)) & (iyc >= 0) & (iyc < len(gyc))
+        cntc = np.zeros((len(gyc), len(gxc)))
+        np.add.at(cntc, (iyc[okc], ixc[okc]), 1.0)
+        pop = cntc > 0
+        frac_pop = float(pop.mean())
+        frac_ge3 = float((cntc[pop] >= 3).mean()) if pop.any() else 0.0
+        n_px = (gxc[-1] - gxc[0]) / cell
+        dpi = n_px / (panel_width_mm / 25.4) if panel_width_mm else float("nan")
+        return frac_pop, frac_ge3, dpi
+
+    fp2, fg2, dpi2 = _diagnose(0.2)
+    fp1, fg1, dpi1 = _diagnose(0.1)
+    print(f"  fig3 a overlay grid: 0.2 m, {fp2 * 100:.1f}% of cells populated, "
+          f"{fg2 * 100:.1f}% of those with >=3 pts, {dpi2:.0f} dpi; "
+          f"0.1 m, {fp1 * 100:.1f}% populated, {fg1 * 100:.1f}% with >=3 pts, "
+          f"{dpi1:.0f} dpi")
+    # 0.2 m falls under the 300 dpi floor at this panel's width (the
+    # background and every other raster in the figure clear it); 0.1 m
+    # clears the floor with margin and still has >=3 points in most of its
+    # populated cells (printed above), so it is the finer size the point
+    # density actually supports here, and is used
+    cell = 0.1 if (not panel_width_mm or dpi1 >= 300.0) and fg1 >= 0.5 else 0.2
+
+    gxf = np.arange(gx[0], gx[-1], cell)
+    gyf = np.arange(gy[0], gy[-1], cell)
+    ixf = ((trx - gxf[0]) / cell).astype(np.int64)
+    iyf = ((try_ - gyf[0]) / cell).astype(np.int64)
+    okf = (ixf >= 0) & (ixf < len(gxf)) & (iyf >= 0) & (iyf < len(gyf))
+    ceil_f = np.full((len(gyf), len(gxf)), -np.inf)
+    np.maximum.at(ceil_f, (iyf[okf], ixf[okf]), txyz[okf, 2])
+    cnt_f = np.zeros((len(gyf), len(gxf)))
+    np.add.at(cnt_f, (iyf[okf], ixf[okf]), 1.0)
+    GXf, GYf = np.meshgrid(gxf, gyf)
+    # DEM sampled at each cell's own centre, bilinearly interpolated (the
+    # 1 m statistic above uses dem_at's nearest-cell lookup; a fine cell
+    # needs the smoother sample)
+    invf = ROT.T @ np.stack([(GXf + cell / 2).ravel(), (GYf + cell / 2).ravel()])
+    QXf, QYf = invf[0] + cx.mean(), invf[1] + cy.mean()
+    dem_f = dem_at_bilinear(QXf, QYf).reshape(GXf.shape)
+    tau_f = dem_f - ceil_f
+    tau_f[(cnt_f < 1) | ~np.isfinite(tau_f)] = np.nan
+
+    # one-pass 3x3 nearest fill: an empty cell immediately next to
+    # populated ones (a single-cell speckle hole, not a real gap in the
+    # mapped roof) takes the value of its nearest populated neighbour.
+    # Applied once, from the pre-fill array only, so it cannot chain
+    # across a real gap wider than one cell.
+    valid = np.isfinite(tau_f)
+    dist, (src_iy, src_ix) = distance_transform_edt(~valid, return_indices=True)
+    fillable = (~valid) & (dist <= np.sqrt(2) + 1e-6)
+    tau_filled = tau_f.copy()
+    tau_filled[fillable] = tau_f[src_iy[fillable], src_ix[fillable]]
+    n_speckle = int(fillable.sum())
+    print(f"  fig3 a overlay: cell size {cell:.1f} m, {n_speckle} single-cell "
+          f"speckle holes filled from their nearest populated neighbour")
 
     # honesty mask: distinct flat tint where the nearest station is excluded
     # by the consistency screen (mapped, but not part of the tau statistics)
     srx, sry = rot(rx, ry)
-    _, near = cKDTree(np.stack([srx, sry], 1)).query(
-        np.stack([GX.ravel(), GY.ravel()], 1), workers=-1)
-    excl = np.isin(rclass[near].reshape(GX.shape), ("multipass", "inconsistent"))
-    have = np.isfinite(tau_cell)
-    excl_img = np.zeros(GX.shape + (4,))
+    have = np.isfinite(tau_filled)
+    near_tree = cKDTree(np.stack([srx, sry], 1))
+    _, nearf = near_tree.query(
+        np.stack([(GXf + cell / 2)[have], (GYf + cell / 2)[have]], 1), workers=-1)
+    excl = np.zeros(GXf.shape, dtype=bool)
+    excl[have] = np.isin(rclass[nearf], ("multipass", "inconsistent"))
+    excl_img = np.zeros(GXf.shape + (4,))
     excl_img[excl & have] = matplotlib.colors.to_rgba("#8fb4c9", 0.95)
     ax.imshow(excl_img, origin="lower",
-              extent=[gx[0], gx[-1], gy[0], gy[-1]], interpolation="nearest")
-    shown = np.ma.masked_invalid(np.where(excl, np.nan, tau_cell))
+              extent=[gxf[0], gxf[-1], gyf[0], gyf[-1]], interpolation="nearest")
+    shown = np.ma.masked_invalid(np.where(excl, np.nan, tau_filled))
+    # same colour map and limits as panel c (shared module-level TAU_CMAP /
+    # TAU_NORM); asserted explicitly so the two panels cannot drift apart
+    assert TAU_NORM.vmin == 0 and TAU_NORM.vmax == TAU_MAX
     im = ax.imshow(np.clip(shown, 0, TAU_MAX), cmap=TAU_CMAP, norm=TAU_NORM,
-                   origin="lower", extent=[gx[0], gx[-1], gy[0], gy[-1]],
+                   origin="lower", extent=[gxf[0], gxf[-1], gyf[0], gyf[-1]],
                    interpolation="nearest")
+    assert im.cmap is TAU_CMAP and im.norm.vmin == 0 and im.norm.vmax == TAU_MAX
+    if panel_width_mm is not None:
+        n_px = (gxf[-1] - gxf[0]) / cell
+        dpi = n_px / (panel_width_mm / 25.4)
+        print(f"  fig3 a overlay: {dpi:.0f} dpi at {panel_width_mm:.0f} mm "
+              "panel width")
     ax.plot([], [], marker="s", ms=6, ls="none", mfc="#8fb4c9", mec="none",
             label="mapped, excluded by screen")
     ax.legend(loc="lower right", frameon=False, fontsize=6.5,
