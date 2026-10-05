@@ -27,6 +27,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.patheffects as pe
 import numpy as np
 from matplotlib.colors import LightSource, ListedColormap, Normalize
 from matplotlib.patches import Ellipse
@@ -122,21 +123,56 @@ def dem_at(x, y):
 
 
 # ------------------------------------------------------------------- panel b
-def panel_b(ax):
-    """Plan-view roof-thickness map on DEM hillshade, rotated frame."""
+def panel_b(ax, background=None, sky_style="blue", panel_width_mm=None,
+           bg_step=0.08):
+    """Plan-view roof-thickness map, rotated frame, on either a DEM
+    hillshade (background=None, the original rendering) or the true-colour
+    orthomosaic (background: a callable QX, QY, shape -> (H, W, 3) array
+    in 0-1, sampling the same imagery Fig. 1b uses, in this panel's own
+    rotated grid; make_nature_figures.fig3 supplies it).
+
+    The orthomosaic is sampled on its own grid (bg_step, metres per cell;
+    default 0.08 m, the author's own suggested cell size, which clears
+    300 dpi with margin at this panel's print width; the orthomosaic's own
+    native pixel is 0.031 m), not on the 1 m grid the roof-thickness
+    statistic below uses: that grid gave the background about 46 dpi when
+    the two were shared, visibly blurred, the defect fixed here.
+    panel_width_mm, if given, is only used to print the dpi this choice of
+    bg_step actually prints at.
+
+    sky_style selects the skylight ring/label colour against whichever
+    background is used: "white" (white ring and label, thin dark halo) or
+    "blue" (matplotlib default blue #1f77b4, white halo); both were
+    compared at 250 dpi against the orthomosaic and the more legible one
+    is used by the caller."""
     crx, cry = rot(cx, cy)
     pad = 32.0
     gx = np.arange(crx.min() - pad, crx.max() + pad, 1.0)
     gy = np.arange(cry.min() - pad, cry.max() + pad, 1.0)
     GX, GY = np.meshgrid(gx, gy)
-    # inverse-rotate the grid into the aerial frame and sample the DEM
+    # inverse-rotate the grid into the aerial frame for the 1 m statistic
     inv = ROT.T @ np.stack([GX.ravel(), GY.ravel()])
     QX, QY = inv[0] + cx.mean(), inv[1] + cy.mean()
     Z = dem_at(QX, QY).reshape(GX.shape)
-    ls = LightSource(azdeg=315, altdeg=50)
-    hs = ls.hillshade(Z, vert_exag=1.5, dx=1.0, dy=1.0)
-    ax.imshow(hs, cmap="gray", vmin=0, vmax=1.35, origin="lower",
-              extent=[gx[0], gx[-1], gy[0], gy[-1]], interpolation="bilinear")
+    if background is not None:
+        bgx = np.arange(gx[0], gx[-1], bg_step)
+        bgy = np.arange(gy[0], gy[-1], bg_step)
+        BGX, BGY = np.meshgrid(bgx, bgy)
+        binv = ROT.T @ np.stack([BGX.ravel(), BGY.ravel()])
+        BQX, BQY = binv[0] + cx.mean(), binv[1] + cy.mean()
+        bg = background(BQX, BQY, BGX.shape)
+        ax.imshow(bg, origin="lower", extent=[bgx[0], bgx[-1], bgy[0], bgy[-1]],
+                  interpolation="bilinear")
+        if panel_width_mm is not None:
+            n_px = (bgx[-1] - bgx[0]) / bg_step
+            dpi = n_px / (panel_width_mm / 25.4)
+            print(f"  fig3 a background: sampled every {bg_step * 100:.0f} cm, "
+                  f"{dpi:.0f} dpi at {panel_width_mm:.0f} mm panel width")
+    else:
+        ls = LightSource(azdeg=315, altdeg=50)
+        hs = ls.hillshade(Z, vert_exag=1.5, dx=1.0, dy=1.0)
+        ax.imshow(hs, cmap="gray", vmin=0, vmax=1.35, origin="lower",
+                  extent=[gx[0], gx[-1], gy[0], gy[-1]], interpolation="bilinear")
 
     # per-cell roof thickness from the FAST-LIO tube ceiling under the DEM
     txyz, _ = load_xyz_rgb(TUBE_PCD)
@@ -174,25 +210,42 @@ def panel_b(ax):
     ax.legend(loc="lower right", frameon=False, fontsize=6.5,
               handletextpad=0.4, borderaxespad=0.2)
 
-    ax.plot(crx, cry, color="w", lw=0.6, alpha=0.85)
+    # centreline, skylights, station ticks and the scale bar all sit on a
+    # busy photographic background now (or a still-variable hillshade), so
+    # every one of them carries a halo: white features get a thin dark
+    # stroke, and the skylight rings/labels (sky_style) get whichever
+    # halo makes that colour legible against both the bright and the dark
+    # end of the overburden colour map
+    halo_dark = [pe.withStroke(linewidth=1.3, foreground="0.05")]
+    if sky_style == "white":
+        sky_color, sky_pe = "white", halo_dark
+    else:
+        sky_color = "#1f77b4"
+        sky_pe = [pe.withStroke(linewidth=1.6, foreground="white")]
+    ax.plot(crx, cry, color="w", lw=0.9, path_effects=halo_dark)
     for j, h in enumerate(holes):
         hxr, hyr = rot(np.array([h["centroid"][0]]), np.array([h["centroid"][1]]))
         ang = np.degrees(h["orientation"]) - np.degrees(np.arctan2(ax0[1], ax0[0]))
-        ax.add_patch(Ellipse((hxr[0], hyr[0]), 2 * h["semi_major"] + 4,
-                             2 * h["semi_minor"] + 4, angle=ang, fill=False,
-                             ec=SKY_C, lw=1.1))
+        ring = Ellipse((hxr[0], hyr[0]), 2 * h["semi_major"] + 4,
+                       2 * h["semi_minor"] + 4, angle=ang, fill=False,
+                       ec=sky_color, lw=1.3)
+        ring.set_path_effects(sky_pe)
+        ax.add_patch(ring)
         ax.annotate(f"S{j+1}", (hxr[0], hyr[0]), textcoords="offset points",
-                    xytext=(8, 9), color=SKY_C, fontsize=8, fontweight="bold")
+                    xytext=(8, 9), color=sky_color, fontsize=8, fontweight="bold",
+                    path_effects=sky_pe)
     # arc-length ticks every 50 m
     for sk in range(0, int(cs.max()) + 1, 50):
         i = np.argmin(np.abs(cs - sk))
         ax.annotate(f"{sk}", (crx[i], cry[i]), textcoords="offset points",
-                    xytext=(0, -11), fontsize=6, color="0.25", ha="center")
-        ax.plot(crx[i], cry[i], marker="o", ms=2, color="w", mec="0.2", mew=0.4)
+                    xytext=(0, -11), fontsize=6.5, color="white", ha="center",
+                    fontweight="bold", path_effects=halo_dark)
+        ax.plot(crx[i], cry[i], marker="o", ms=2.2, color="w", mec="0.1", mew=0.5)
     # scale bar
     x0, y0 = crx.min() + 5, cry.min() - pad + 12
-    ax.plot([x0, x0 + 50], [y0, y0], color="k", lw=1.6)
-    ax.text(x0 + 25, y0 + 4, "50 m", ha="center", fontsize=7)
+    ax.plot([x0, x0 + 50], [y0, y0], color="w", lw=2.0, path_effects=halo_dark)
+    ax.text(x0 + 25, y0 + 4, "50 m", ha="center", fontsize=7, color="white",
+            fontweight="bold", path_effects=halo_dark)
     ax.set_aspect("equal")
     ax.set_xticks([]); ax.set_yticks([])
     for sp in ax.spines.values():
@@ -205,8 +258,17 @@ def panel_b(ax):
 
 
 # ------------------------------------------------------------------- panel c
-def panel_c(ax):
-    """Geological long-section along the centreline."""
+def panel_c(ax, exaggeration=3.0):
+    """Geological long-section along the centreline.
+
+    exaggeration: the vertical exaggeration to force via ax.set_aspect,
+    which only fills the axes box given to this function if that box
+    already has the matching physical aspect ratio (otherwise the panel
+    letterboxes inside it). Pass None to do the opposite: fill the box
+    exactly as given (no aspect forced) and compute, from the box's own
+    physical size and the data's x/y ranges, whatever exaggeration that
+    implies; the returned value is what actually ended up on the page, for
+    the caption and the panel's own annotation."""
     intact = rclass == "intact"
     zfloor = np.interp(rs, ms, mzfloor)
     # conduit void
@@ -256,9 +318,20 @@ def panel_c(ax):
     ax.set_ylim(np.nanmin(zfloor) - 1.5, np.nanmax(rzdem) + 5.5)
     ax.set_xlabel("along-tube distance $s$ (m)")
     ax.set_ylabel(ELEV_LABEL_2L)
-    ax.text(0.995, 0.03, "vertical exaggeration 3$\\times$",
+    if exaggeration is None:
+        # fill the box exactly as given (no aspect forced); compute the
+        # exaggeration that implies from the box's own physical size
+        fig = ax.figure
+        pos = ax.get_position()
+        fw_in, fh_in = fig.get_size_inches()
+        w_in, h_in = pos.width * fw_in, pos.height * fh_in
+        x0, x1 = ax.get_xlim(); y0, y1 = ax.get_ylim()
+        exaggeration = (h_in / w_in) / ((y1 - y0) / (x1 - x0))
+    else:
+        ax.set_aspect(exaggeration)
+    ax.text(0.995, 0.03, f"vertical exaggeration {exaggeration:.1f}$\\times$",
             transform=ax.transAxes, ha="right", fontsize=6.5, color="0.35")
-    ax.set_aspect(3.0)
+    return exaggeration
 
 
 # ------------------------------------------------------------------- panel d

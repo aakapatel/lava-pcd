@@ -262,11 +262,19 @@ def fig_roof():
     print("roof_panel.pdf")
 
 
-def fig_planetary():
+def fig_planetary(nature_colors=False):
     """a: aperture ECDFs split by feature type, inner apertures for lunar
     pits (the opening into the void, not the funnel rim). b: plate-model
     stable span, L_max = sqrt(sigma_t tau / (beta rho g)), as a sensitivity
-    band over rock-mass tensile strength, scaled to Mars and the Moon."""
+    band over rock-mass tensile strength, scaled to Mars and the Moon.
+
+    nature_colors: the Nature build's reviewer asked for matplotlib's
+    default blue/green/orange (C0/C2/C1) in place of the Okabe-Ito palette
+    used everywhere else in this module; the override is local to this
+    figure so it does not change the shared colour C used by the other
+    figures or by this module's own standalone build."""
+    CP = dict(C, mars="#ff7f0e", moon="#1f77b4", earth="#2ca02c",
+             tube="#1f77b4", intact="#2ca02c") if nature_colors else C
     cat = list(csv.DictReader(open(OUT / "planetary_catalogue.csv")))
 
     def vals(rows, key):
@@ -299,18 +307,18 @@ def fig_planetary():
 
     ax = fig.add_subplot(gs[0, 0])   # (a) aperture ECDFs by type
     for arr, col, ls, name in (
-            (mars_apc, C["mars"], "-",
+            (mars_apc, CP["mars"], "-",
              f"Mars APCs, outer (n={len(mars_apc)})"),
-            (moon_melt, C["moon"], "--",
+            (moon_melt, CP["moon"], "--",
              f"lunar impact-melt pits, inner (n={len(moon_melt)})"),
-            (moon_mare, C["moon"], "-",
+            (moon_mare, CP["moon"], "-",
              f"lunar mare+highland pits, inner (n={len(moon_mare)})")):
         xs = np.sort(arr)
         ax.step(xs, np.arange(1, len(xs) + 1) / len(xs), where="post",
                 color=col, ls=ls, label=name)
     for i, d in enumerate(sorted(ours)):
         # partial height keeps the upper-left corner free for the legend
-        ax.axvline(d, color=C["earth"], lw=1.2, ls=":", ymax=0.66,
+        ax.axvline(d, color=CP["earth"], lw=1.2, ls=":", ymax=0.66,
                    label="Raufarhólshellir skylights" if i == 0 else None)
     ax.set_xscale("log")
     ax.set_ylim(-0.04, 1.04)
@@ -328,8 +336,8 @@ def fig_planetary():
     for (body, g), key in zip(g_body.items(), ("earth", "mars", "moon")):
         lo = np.sqrt(0.5e6 * taus / (beta * rho * g))   # sigma_t = 0.5 MPa
         hi = np.sqrt(2.5e6 * taus / (beta * rho * g))   # sigma_t = 2.5 MPa
-        ax.fill_between(taus, lo, hi, color=C[key], alpha=0.18, lw=0)
-        ax.plot(taus, np.sqrt(1e6 * taus / (beta * rho * g)), color=C[key],
+        ax.fill_between(taus, lo, hi, color=CP[key], alpha=0.18, lw=0)
+        ax.plot(taus, np.sqrt(1e6 * taus / (beta * rho * g)), color=CP[key],
                 lw=1.3, label=f"{body}")
     it_tau = rev["stats"]["median"]
     ax.plot([it_tau], [np.sqrt(1e6 * it_tau / (beta * rho * 9.81))], "o",
@@ -353,15 +361,24 @@ def fig_planetary():
               for r in rows]
     ypos = np.arange(len(rows))[::-1]
     rms = [r["per_station_rms_m"]["mean"] for r in rows]
-    ax.barh(ypos, rms, height=0.55, color=C["tube"], alpha=0.9)
+    ax.barh(ypos, rms, height=0.55, color=CP["tube"], alpha=0.9)
     ax.axvline(1.5, color="k", ls="--", lw=1)
-    ax.annotate(r"stated uncertainty $\sigma_\tau$ = 1.5 m", (1.5, len(rows) - 0.35),
-                fontsize=6.5, color="0.25", ha="center", va="bottom")
+    # the uncertainty label sits above the top end of the line, offset to
+    # one side so it never touches it
+    ax.annotate(r"stated uncertainty $\sigma_\tau$ = 1.5 m", (1.56, len(rows) - 0.1),
+                fontsize=6.5, color="0.25", ha="left", va="bottom")
     base = orb["baseline"]["thick_thin_contrast_m"]
     for yp, r, v in zip(ypos, rows, rms):
         c_frac = 100 * r["thick_thin_contrast_m"]["mean"] / base
-        ax.annotate(f"contrast {c_frac:.0f}%", (v + 0.06, yp),
-                    va="center", ha="left", fontsize=6.5, color=C["intact"])
+        label = f"contrast {c_frac:.0f}%"
+        # past the bar tip, unless that would carry the label across the
+        # dashed uncertainty line, in which case it sits inside the bar
+        if v < 1.5 and v + 0.5 > 1.5:
+            ax.annotate(label, (v - 0.08, yp), va="center", ha="right",
+                        fontsize=6.5, color="white")
+        else:
+            ax.annotate(label, (v + 0.06, yp), va="center", ha="left",
+                        fontsize=6.5, color=CP["intact"])
     ax.set_yticks(ypos)
     ax.set_yticklabels(labels, fontsize=7)
     ax.set_xlim(0, max(rms) * 1.30)
