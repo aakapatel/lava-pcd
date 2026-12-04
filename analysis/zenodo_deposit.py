@@ -38,7 +38,7 @@ AUTHORS = [
 ]
 
 DESCRIPTION = """<p>Point clouds, surface model, derived products and an analysis-code
-snapshot for the manuscript "Autonomous interior survey of a lava tube for
+snapshot for the manuscript "Autonomous survey of lava tube interiors for
 planetary habitat assessment" (under review, 2026). An autonomous aerial robot
 mapped 300 m of the closed section of Raufarholshellir lava tube, Iceland;
 the interior map is registered to an independent photogrammetric surface
@@ -57,7 +57,7 @@ coordinate frames, file contents and the reassembly of split files.</p>
 
 def metadata(sandbox: bool) -> dict:
     return {"metadata": {
-        "title": "Autonomous interior survey of a lava tube for planetary habitat assessment: maps, surface model, derived products and analysis code",
+        "title": "Autonomous survey of lava tube interiors for planetary habitat assessment: maps, surface model, derived products and analysis code",
         "upload_type": "dataset",
         "description": DESCRIPTION,
         "creators": AUTHORS,

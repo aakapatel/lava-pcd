@@ -1,0 +1,35 @@
+{
+  "statistic": "fraction of interior returns within 4.0 m of the station that lie more than 1.0 m above the surface grid; zero below 50 returns",
+  "threshold": 0.05,
+  "stations": 302,
+  "stations_with_surface_cell": 298,
+  "surface_grid": "analysis_out_v9/dem_grid_aerial_isn16_ortho_dem.npz",
+  "surface_vs_roof_table_max_abs_m": 7.32421875682121e-06,
+  "final": {
+    "cloud": "maps/flf_10cm_ed_ortho.pcd",
+    "max": 7.949757532395262e-05,
+    "n_over_threshold": 0,
+    "reproduces_v9_ghost_frac": true,
+    "min_returns_in_column": 7852
+  },
+  "centroid": {
+    "cloud": "maps/flf_10cm_aerial.pcd",
+    "transform": "analysis_out/flf_transform_landmark.json",
+    "transform_check_max_abs_m": 6.103510781940713e-05,
+    "dz_applied_m": -66.0,
+    "max": 0.7514170996693434,
+    "median": 0.0,
+    "n_over_threshold": 99,
+    "s_over_threshold_min": 0.0,
+    "s_over_threshold_max": 111.0,
+    "min_returns_in_column": 8468
+  },
+  "skylight_reach": {
+    "definition": "first to last station classed 'skylight' in the v9 roof table",
+    "s_min": 29.0,
+    "s_max": 99.0,
+    "stations_with_surface_cell": 67,
+    "centroid_over_threshold": 67,
+    "centroid_over_threshold_outside": 32
+  }
+}

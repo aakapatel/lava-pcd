@@ -1,6 +1,6 @@
 # lava-pcd
 
-Analysis code for the manuscript "Autonomous interior survey of a lava tube
+Analysis code for the manuscript "Autonomous survey of lava tube interiors
 for planetary habitat assessment" (Patel, Stathoulopoulos, Llewellin,
 Oskarsson, Nikolakopoulos; under review, 2026), plus the point-cloud tools
 it grew out of. Project page: https://aakapatel.github.io/lavatube-survey/.

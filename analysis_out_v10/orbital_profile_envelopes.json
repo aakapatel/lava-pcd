@@ -1,0 +1,24 @@
+{
+  "note": "per-configuration RMS recomputed with the seeds and calls of orbital_dem_test.main(); matches analysis_out_v9/orbital_dem_test.json to two decimals",
+  "n_intact": 276,
+  "configs": {
+    "HiRISE-like 1 m / 0.3 m": {
+      "key": "hirise",
+      "n_seeds": 20,
+      "rms_mean_m": 0.28833608646329123,
+      "reference_rms_mean_m": 0.28833608646329123
+    },
+    "LROC-NAC-like 5 m / 1 m": {
+      "key": "lroc",
+      "n_seeds": 20,
+      "rms_mean_m": 0.9661732558646486,
+      "reference_rms_mean_m": 0.9661732558646486
+    },
+    "CTX-like 20 m / 3 m": {
+      "key": "ctx",
+      "n_seeds": 20,
+      "rms_mean_m": 2.9024722986134224,
+      "reference_rms_mean_m": 2.9024722986134224
+    }
+  }
+}

@@ -1,0 +1,21 @@
+site: entrance at 63.9402 N, 21.3972 W; survey end s = 301 m; coastline NE 50m
+fig1_anatomy_site: 180 x 110 mm
+fig2 rows: photos 58.7 mm, stages 43.4 mm, graph 38.4 mm, bottom margin 2.0 mm
+fig2 photo: 467 dpi at final size
+fig2 stage: 714 dpi at final size
+fig2 graph: 715 dpi at final size
+fig2_survey: 180 x 160 mm
+fig3 hero: 887 dpi at final size, 58.3 mm tall
+fig3_merged_model: 180 x 170 mm
+fig4: n intact 276, excluded 4, skylight 22, sigma band 1.48 m, tau median 6.02, beta 0.5, rho 2600.0, skylight bands [(np.float64(29.0), np.float64(36.0)), (np.float64(54.0), np.float64(56.0)), (np.float64(89.0), np.float64(99.0))]
+fig4 d: shielding axis at rho 2600 kg m^-3 -> 260 g cm^-2 per m; median tau 6.02 m -> 1564 g cm^-2 (paper_numbers shielding.median 1564.0)
+fig4 e: curve check at L = 20 m, 1 MPa: tau_min = 5.10 m
+fig4_geometry_cover: 180 x 170 mm
+planetary_panel.pdf
+fig5_planetary: 180 x 118 mm
+fig1_anatomy_site.pdf: 180.0 x 110.0 mm OK; fonts ['NimbusSans-Bold', 'NimbusSans-Italic', 'NimbusSans-Regular'] OK
+fig2_survey.pdf: 180.0 x 160.0 mm OK; fonts ['NimbusSans-Bold', 'NimbusSans-Regular'] OK
+fig3_merged_model.pdf: 180.0 x 170.0 mm OK; fonts ['NimbusSans-Bold', 'NimbusSans-Italic', 'NimbusSans-Regular'] OK
+fig4_geometry_cover.pdf: 180.0 x 170.0 mm OK; fonts ['NimbusSans-Bold', 'NimbusSans-Italic', 'NimbusSans-Regular'] OK
+fig5_planetary.pdf: 180.0 x 118.0 mm OK; fonts ['NimbusSans-Bold', 'NimbusSans-Italic', 'NimbusSans-Regular'] OK
+QA rasters in /home/aakapatel/Nature Journal Article Autonomous lava tube mapping/lavatube_maps_data_analysis/analysis_out_v10/figure_qa_nature

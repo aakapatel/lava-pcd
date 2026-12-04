@@ -3,7 +3,7 @@
 Reuses the panel code of make_figures.py (roof/morphometry helpers, the
 planetary figure) and make_merged_showcase_figure.py (plan view, long section,
 transverse slice) and the showcase render, reading every number from
-ANALYSIS_OUT (default analysis_out_v9). Nothing is hand-typed: values that
+ANALYSIS_OUT (default analysis_out_v14, the v9 paper run with the main-passage span rule). Nothing is hand-typed: values that
 appear on the figures come from paper_numbers.json, review_stats.json or the
 CSVs, and anything computed here is printed so it can be checked.
 
@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = Path(os.environ.get("ANALYSIS_OUT", str(ROOT / "analysis_out_v9")))
+OUT = Path(os.environ.get("ANALYSIS_OUT", str(ROOT / "analysis_out_v14")))
 OUT10 = ROOT / "analysis_out_v10"
 FIGS = OUT10 / "figures_nature"
 SCRATCH = OUT10 / "figures_nature_scratch"   # where the reused scripts drop their own copies
@@ -72,6 +72,7 @@ import make_ed_figures as edf                  # noqa: E402  (point-cloud loader
 # Fig. 3a and the onboard-against-offline zones of Fig. 2d) are drawn by the
 # Extended Data script, so there is one implementation of each
 import make_nature_ed_figures as ned           # noqa: E402
+import figure_outer_grid as fog                # noqa: E402
 
 MM = 1.0 / 25.4
 # Figure 3a's skylight ring/label colour against the orthomosaic
@@ -175,6 +176,8 @@ def place_letters(fig, panels):
 
 
 def save(fig, name):
+    if os.environ.get("OUTER_REPORT"):
+        fog.report_all(fig, label=f"{name} ")
     fig.savefig(FIGS / f"{name}.pdf")
     fig.savefig(FIGS / f"{name}.png", dpi=300)
     w, h = fig.get_size_inches() / MM
@@ -614,64 +617,23 @@ def fig1():
 
 
 # ================================================================== figure 2
-def stage_frames():
-    """Two stages of the onboard map from exploration_progression.png, a 2 x 2
-    contact sheet of the same mission at four times (A top-left to D
-    bottom-right); the baked capital letter in each frame is painted out."""
+def composite_map():
+    """The author's composite of the onboard mapping run, figures/pcl.png
+    (9036 x 2220 px, RGBA, source file kept as is): interior close-ups, the
+    full map in plan view, two conduit detail views and the exploration graph
+    at one planning step. Flattened on white if any pixel is transparent,
+    otherwise the alpha channel is simply dropped."""
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = None
-    prog = np.asarray(Image.open(MS_FIGS / "exploration_progression.png").convert("RGB"))
-    h, w = prog.shape[0] // 2, prog.shape[1] // 2
-    early, later = prog[:h, :w].copy(), prog[h:, :w].copy()
-    for st in (early, later):
-        st[:120, :110] = 0
-    b = 8                       # the rules of the contact sheet
-    early, later = early[b:h - b, b:w - b], later[b:h - b, b:w - b]
-    # both frames share one crop, taken from the content of the later one, so
-    # the two stages stay in the same frame and can be compared directly
-    lit = later.mean(2) > 40
-    hh, ww = lit.shape
-    rows = np.where(lit.sum(1) > 0.004 * ww)[0]
-    cols = np.where(lit.sum(0) > 0.004 * hh)[0]
-    pad = 30
-    r0, r1 = max(int(rows[0]) - pad, 0), min(int(rows[-1]) + pad, hh - 1)
-    c0, c1 = max(int(cols[0]) - pad, 0), min(int(cols[-1]) + pad, ww - 1)
-    return (np.ascontiguousarray(early[r0:r1 + 1, c0:c1 + 1]),
-            np.ascontiguousarray(later[r0:r1 + 1, c0:c1 + 1]))
-
-
-def gain_top_view():
-    """The top view of vertices_information_gain_instance.png: the executed
-    trajectory, the sampled viewpoints and the highest-gain subset. The frame
-    below it (the same instant in side view) and the leader that crosses into
-    it are dropped, and the frame is cropped to its content."""
-    from PIL import Image
-    Image.MAX_IMAGE_PIXELS = None
-    a = np.asarray(Image.open(MS_FIGS / "vertices_information_gain_instance.png")
-                   .convert("RGB")).copy()
-    split = 3483                      # the rule between the two views
-    a = a[:split]
-    a[2900:, 8600:] = 0               # leader pointing down into the side view
-    lit = a.mean(2) > 12
-    rr, cc = np.where(lit.any(1))[0], np.where(lit.any(0))[0]
-    pad = 20
-    r0, r1 = max(rr[0] - pad, 0), min(rr[-1] + pad, a.shape[0] - 1)
-    c0, c1 = max(cc[0] - pad, 0), min(cc[-1] + pad, a.shape[1] - 1)
-    return a[r0:r1 + 1, c0:c1 + 1]
-
-
-def gain_inset():
-    """A crop of gain_top_view() around the exploration front: the dotted
-    box drawn in the original screenshot, the candidate viewpoints, and
-    all three burnt-in labels with their leaders ("Robot Position",
-    "Vertices with high information gain", and the box itself). All three
-    were found by thresholding the array for bright, low-saturation
-    (near-white) pixels and reading off their row/column extent; this crop
-    pads 50-150 px beyond each one. It is taller relative to its width
-    (about 0.78 h/w) than the pre-2026-10-03 crop, because the label the
-    author asked to keep sits well below the box rather than beside it."""
-    a = gain_top_view()
-    return np.ascontiguousarray(a[200:2930, 6350:9850])
+    im = Image.open(MS_FIGS / "pcl.png")
+    a = np.asarray(im.convert("RGBA"))
+    n_transp = int((a[..., 3] < 255).sum())
+    print(f"fig2 a: pcl.png {a.shape[1]} x {a.shape[0]} px, {n_transp} non-opaque pixels")
+    if n_transp:
+        bg = Image.new("RGB", im.size, (255, 255, 255))
+        bg.paste(im.convert("RGBA"), mask=im.convert("RGBA").split()[3])
+        return np.asarray(bg)
+    return np.ascontiguousarray(a[..., :3])
 
 
 def reconstruction_data():
@@ -718,10 +680,51 @@ def reconstruction_plan(fig, x, y, w, h, data, pad=8.0):
     ax.annotate("Entrance, $s$ = 0 m", (cu[0], cv[0]), xytext=(-2, 7),
                 textcoords="offset points", fontsize=6.5, ha="left",
                 va="bottom", color="0.15", path_effects=halo(1.5))
-    ax.annotate(f"End of the mapped conduit, $s$ = {smax:.0f} m",
+    ax.annotate(f"End of the mapped lava tube, $s$ = {smax:.0f} m",
                 (cu[-1], cv[-1]), xytext=(-2, 7), textcoords="offset points",
                 fontsize=6.5, ha="right", va="bottom", color="0.15",
                 path_effects=halo(1.5))
+    # the three skylights, at the rim centroids of aerial_holes.json (the
+    # positions Fig. 3a rings), each label 5 m beyond the upper edge of the
+    # plotted cloud at its station so it sits beside the tube
+    from scipy.spatial import cKDTree
+    c_tree = cKDTree(np.column_stack([cu, cv]))
+    tu, tv = np.gradient(cu), np.gradient(cv)
+    d_c, i_c = c_tree.query(np.column_stack([u, v]), workers=-1)
+    for j, hole in enumerate(HOLES):
+        hu, hv = msf.rot(np.array([hole["centroid"][0]]),
+                         np.array([hole["centroid"][1]]))
+        _, i = c_tree.query([hu[0], hv[0]])
+        n = np.array([-tv[i], tu[i]]) / np.hypot(tu[i], tv[i])
+        n = n if n[1] > 0 else -n
+        near = np.abs(msf.cs[i_c] - msf.cs[i]) <= 4.0
+        across = (u[near] - cu[i]) * n[0] + (v[near] - cv[i]) * n[1]
+        off = float(across.max()) + 5.0
+        lu, lv = cu[i] + off * n[0], cv[i] + off * n[1]
+        ax.text(lu, lv, f"S{j + 1}", fontsize=6.5, ha="center", va="center",
+                color="0.15", path_effects=halo(1.5))
+        print(f"fig2 b: S{j + 1} centroid (u, v) = ({hu[0]:.1f}, {hv[0]:.1f}) m, "
+              f"nearest station s = {msf.cs[i]:.0f} m, label {off:.1f} m "
+              f"off the centreline at ({lu:.1f}, {lv:.1f}) m")
+    # the spur that leaves the tube near the middle: the plotted points more
+    # than 12 m from the centreline whose nearest station is at s = 130 to
+    # 200 m; the leader runs to the point farthest from the centreline
+    spur = (d_c > 12.0) & (msf.cs[i_c] >= 130.0) & (msf.cs[i_c] <= 200.0)
+    if not spur.any():
+        raise ValueError("fig2 b: no points more than 12 m from the "
+                         "centreline at s = 130 to 200 m")
+    k = np.flatnonzero(spur)[np.argmax(d_c[spur])]
+    print(f"fig2 b: unexplored branch, {int(spur.sum())} points more than 12 m "
+          f"from the centreline, nearest stations s = "
+          f"{msf.cs[i_c][spur].min():.0f} to {msf.cs[i_c][spur].max():.0f} m, "
+          f"u {u[spur].min():.1f} to {u[spur].max():.1f} m, "
+          f"v {v[spur].min():.1f} to {v[spur].max():.1f} m; leader tip at "
+          f"({u[k]:.1f}, {v[k]:.1f}) m, {d_c[k]:.1f} m from the centreline")
+    ax.annotate("Small unexplored branch", (u[k], v[k]), xytext=(0, 14),
+                textcoords="offset points", fontsize=6.5, ha="center",
+                va="bottom", color="0.15", path_effects=halo(1.5),
+                arrowprops=dict(arrowstyle="-", color="0.15", lw=0.5,
+                                shrinkA=1.0, shrinkB=1.5))
     x0 = mid_u - half_u + 8.0
     y0 = mid_v - half_v + 6.0
     ax.plot([x0, x0 + 50], [y0, y0], color="k", lw=1.6, solid_capstyle="butt")
@@ -741,101 +744,57 @@ def reconstruction_plan(fig, x, y, w, h, data, pad=8.0):
 
 
 def fig2():
-    """a the onboard map later in the mission, full width, with the
-    viewpoint-selection screenshot as an inset zoom at the exploration
-    front; b the final reconstruction, full width; c onboard against
-    offline ceiling, per-station line with the 80 m zone mean and band."""
-    _, later = stage_frames()
-    inset_img = gain_inset()
-    chain = json.loads((ROOT / "analysis_out" /
-                        "transform_flf_ed_chain.json").read_text())
+    """a the author's composite of the onboard mapping run (one raster across
+    the outer column); b the final reconstruction; c the ceiling difference
+    of the onboard map and of flight 2 against the offline map of flight 1,
+    on one axis."""
+    import json as _json
+    import onboard_views_panel as ovp
+    asp_a = _json.load(open(ovp.OUT / "views.json"))["aspect"]
     fig = plt.figure(figsize=(180 * MM, 170 * MM))
-
-    # Panel a is full page width (180 mm) at the reviewer's explicit
-    # request; its 1,808 px of real content then prints at ~255 dpi, below
-    # the 300 dpi floor raster_ax otherwise enforces, so that floor is
-    # overridden here and the resulting dpi is recorded in the manifest.
-    w_a = 180.0
-    h_a = w_a * later.shape[0] / later.shape[1]
-    dpi_a = later.shape[1] / (w_a * MM)
-    # the inset sits inside panel a itself, not below the panel in its own
-    # row, so it does not add its own height to the figure's vertical
-    # budget. Its crop is taller relative to its width than it used to be
-    # (gain_inset() now keeps the "Vertices with high information gain"
-    # label), so the 100% empty pocket of "later" that fits it at that
-    # aspect ratio, with at least 3 mm clear of the panel's own right and
-    # bottom edges, is smaller and sits to the box's lower left rather
-    # than directly beneath it (found by an exhaustive scan of "later" for
-    # the largest all-dark rectangle at the crop's aspect ratio honouring
-    # that 3 mm margin; see the panel manifest for the scan itself)
-    w_ins = 25.0
-    h_ins = w_ins * inset_img.shape[0] / inset_img.shape[1]
-    w_b, pad_b = 176.0, 14.0
+    L_OUT, R_OUT = 2.0, 178.0          # outer column of this figure (mm)
+    w_a = R_OUT - L_OUT
+    h_a = w_a * asp_a
+    w_b, pad_b = R_OUT - L_OUT, 14.0
     data = reconstruction_data()
     h_b = w_b * (data[1].max() - data[1].min()) / \
         (data[0].max() - data[0].min() + 2 * pad_b)
 
-    # Vertical budget, top to bottom: a top margin; a (no letter above
-    # it, and the inset inside it is not counted separately); a 6 mm gap
-    # for a's own letter; b; a 5 mm gap for b's letter (b carries no
-    # x-axis label); c, sized to take up what remains, with its own
-    # x-axis label, ticks and letter fitting in a 12 mm margin.
+    # Vertical budget, top to bottom: top margin 3; a; 6 mm for a's letter;
+    # b; 5 mm for b's letter (no x-axis label); c takes the remainder, with
+    # its x-axis label, ticks and letter in a 12 mm bottom margin.
     top_margin, gap_a_letter, gap_b_letter, bottom_margin = 3.0, 6.0, 5.0, 12.0
     h_c = (170.0 - top_margin - h_a - gap_a_letter
-          - h_b - gap_b_letter - bottom_margin)
+           - h_b - gap_b_letter - bottom_margin)
     y_c = bottom_margin
     ax_c = mm_axes(fig, 20, y_c, 158, h_c)
-    ned.reg_two_slam(ax_c, chain)
-    ax_c.set_xlim(-5, 310)
+    ceiling_consistency_panel(ax_c)
+    fog.fit_outer(fig, ax_c, L_OUT, R_OUT)
 
     y_b = y_c + h_c + gap_b_letter
-    ax_b, cax = reconstruction_plan(fig, 2.0, y_b, w_b, h_b, data, pad=pad_b)
+    ax_b, cax = reconstruction_plan(fig, L_OUT, y_b, w_b, h_b, data, pad=pad_b)
 
     y_a = y_b + h_b + gap_a_letter
-    ax_a, _ = raster_ax(fig, later, 0.0, y_a, w_a, h_a, min_dpi=0.0)
-    print(f"fig2 a: {w_a:.0f} mm wide at {dpi_a:.0f} dpi (full page width, "
-          "below the usual 300 dpi floor by request)")
-    x_ins, y_ins = 111.1, y_a + 4.7
-    ax_ins, _ = raster_ax(fig, inset_img, x_ins, y_ins, w_ins, h_ins,
-                          min_dpi=150.0)
-    r_mm, b_mm = w_a - (x_ins + w_ins), y_ins - y_a
-    print(f"fig2 a inset: {w_ins:.1f} x {h_ins:.1f} mm at x={x_ins:.1f}, "
-          f"y={y_ins:.1f} mm (figure mm), inside the empty area below and "
-          f"left of the box, {r_mm:.1f} mm clear of the panel's right edge "
-          f"and {b_mm:.1f} mm clear of its bottom (its print dpi is in the "
-          "'raster' line just above, capped at 450 dpi)")
-    # box on the map (pixel coordinates of the "later" raster) around the
-    # exploration front where the candidate viewpoints are, unchanged from
-    # before this crop/placement was redone. The inset sits below and to
-    # the left of the box, so its two nearest corners (by distance to the
-    # inset) are the box's own top-left and bottom-left; mark_inset-style,
-    # each connects to the SAME-named corner of the inset (top-left to
-    # top-left, bottom-left to bottom-left), not to the nearest inset
-    # corner, so the inset reads as an enlargement of the box rather than
-    # an arbitrary pair of tie-lines, and the two lines do not cross.
-    bx0, bx1, by0, by1 = 1420, later.shape[1] - 2, 30, 240
-    ax_a.add_patch(Rectangle((bx0, by0), bx1 - bx0, by1 - by0, fill=False,
-                             ec="w", lw=1.0, path_effects=halo(2.0, "k")))
-    ax_ins.add_patch(Rectangle((0, 0), 1, 1, transform=ax_ins.transAxes,
-                               fill=False, ec="w", lw=1.0, clip_on=False))
-    for bxy, ixy in (((bx0, by0), (0.0, 1.0)), ((bx0, by1), (0.0, 0.0))):
-        cp = matplotlib.patches.ConnectionPatch(
-            xyA=bxy, coordsA=ax_a.transData,
-            xyB=ixy, coordsB=ax_ins.transAxes,
-            color="0.25", lw=0.6)
-        fig.add_artist(cp)
-    ax_a.text(0.01, 0.97, "Later in the mission", transform=ax_a.transAxes,
-              fontsize=6.5, va="top", ha="left", color="w",
-              path_effects=halo(1.3, "0.05"))
+    # panel a is rendered from the onboard cloud with scripted cameras
+    # (analysis/onboard_views_panel.py); an invisible frame over the whole
+    # panel anchors its letter and the outer-column check
+    ovp.draw_panel(fig, L_OUT, y_a, w_a)
+    ax_a = mm_axes(fig, L_OUT, y_a, w_a, h_a)
+    ax_a.patch.set_alpha(0.0); ax_a.set_xticks([]); ax_a.set_yticks([])
+    for sp in ax_a.spines.values():
+        sp.set_visible(False)
+    print(f"fig2 a: {w_a:.1f} x {h_a:.1f} mm; b {w_b:.1f} x {h_b:.1f} mm; "
+          f"c {R_OUT - L_OUT:.1f} x {h_c:.1f} mm")
 
     capitalise_labels(fig)
     clamp_fonts(fig)
-    # the letter for a is anchored on ax_a alone (not the [a, inset] union)
-    # so it sits at a's own bottom-left corner, under the whole image,
-    # like every other letter
-    place_letters(fig, [(ax_a, "a", "Mapped conduit and viewpoints", None, (0, 0)),
+    # the letter for a is anchored on the map alone, at its bottom-left
+    fog.assert_outer(fig, [("a", ax_a, L_OUT, R_OUT),
+                           ("b", [ax_b, cax], L_OUT, R_OUT),
+                           ("c", ax_c, L_OUT, R_OUT)], label="fig2 ")
+    place_letters(fig, [(ax_a, "a", "Onboard map and exploration graph", None, (0, 0)),
                         (ax_b, "b", "Final reconstruction", None, (0, 0)),
-                        (ax_c, "c", "Ceiling, onboard vs offline", None, (0, 0))])
+                        (ax_c, "c", "Ceiling consistency", None, (0, 0))])
     save(fig, "fig2_survey")
 
 
@@ -906,314 +865,405 @@ def showcase_overlay(fig, x, y, w, view="oblique", ticks=(0, 100, 200, 300)):
     return ax, h
 
 
-def repeatability_panel(ax):
-    """Flight 1 minus flight 2 ceiling at every one-metre station, from
-    analysis/flight2_station_offsets.py; the summary printed on the panel is
-    the archived analysis_out_v9/flight2_repeatability.json."""
-    rows = list(csv.DictReader(open(OUT10 / "flight2_station_offsets.csv")))
+def ceiling_consistency_panel(ax):
+    """Fig. 2c: two ceiling comparisons on the v9 centreline's own s axis
+    (the axis Figs. 3 and 4 use), in one panel.
+
+    Blue: onboard (DLIO) minus offline (FAST-LIO) p99 ceiling of the
+    principal flight at every station (analysis_out_v10/
+    ceiling_offset_stations.csv, from analysis/ceiling_offset_stations.py),
+    with its four 80 m zone means joined by a black line with dots and the
+    +/-1 s.d. grey band joined the same way (ceiling_offset_zones_v9.json).
+    Orange: flight 2 minus flight 1 (offline) at every one-metre station
+    (analysis_out_v10/flight2_station_offsets.csv), whose RMS in the legend
+    is read from analysis_out_v9/flight2_repeatability.json. Dashed grey:
+    the +/-1.5 m registration band of the overburden analysis
+    (paper_numbers.json reg_sigma_tau_m).
+
+    Both series are "other map minus the offline map of flight 1". A sparse
+    tail of stray returns above the roof in that offline map, present only
+    between about s = 192 and 202 m, raises its 99th-percentile ceiling
+    there, so both series dip at the same place (about -2 m for the onboard
+    map, about -1.9 m for flight 2). The onboard map and the second flight
+    have no such returns. Both are left in the plot."""
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+    stations = OUT10 / "ceiling_offset_stations.csv"
+    zones_path = OUT10 / "ceiling_offset_zones_v9.json"
+    for pth in (stations, zones_path):
+        if not pth.exists():
+            raise FileNotFoundError(f"{pth} missing; run "
+                                    "analysis/ceiling_offset_stations.py first")
+    rows = list(csv.DictReader(open(stations)))
     s = np.array([float(r_["s"]) for r_ in rows])
     dz = np.array([float(r_["dz"]) if r_["dz"] else np.nan for r_ in rows])
+    zones = json.loads(zones_path.read_text())["zones"]
+    mids, means, stds = [], [], []
+    for k, v in sorted(zones.items(), key=lambda kv: float(kv[0][1:].split("-")[0])):
+        lo, hi = (float(q) for q in k[1:].split("-"))
+        mids.append((lo + hi) / 2); means.append(v["mean"]); stds.append(v["std"])
+    means, stds = np.array(means), np.array(stds)
+
+    rows2 = list(csv.DictReader(open(OUT10 / "flight2_station_offsets.csv")))
+    s2 = np.array([float(r_["s"]) for r_ in rows2])
+    # the file holds flight 1 minus flight 2; negated here so both series
+    # read "other map minus the offline map of flight 1": flight 2 minus
+    # flight 1 (offline)
+    dz2 = -np.array([float(r_["dz"]) if r_["dz"] else np.nan for r_ in rows2])
     rep = json.loads((OUT / "flight2_repeatability.json").read_text())
-    ok = np.isfinite(dz)
-    assert int(ok.sum()) == rep["n_stations"], (ok.sum(), rep["n_stations"])
-    ax.axhline(0.0, color="0.5", lw=0.6, ls="--")
-    ax.axhspan(-rep["rms"], rep["rms"], color=C["envelope"], alpha=0.10, lw=0,
-               label=f"±RMS ({rep['rms']:.2f} m)")
-    ax.plot(s[ok], dz[ok], lw=0.8, color=MPL["blue"],
-            label="Per-station ceiling difference")
-    ax.axhline(rep["median"], color=MPL["orange"], lw=0.8,
-               label=f"Median {rep['median']:.2f} m")
-    ax.set_xlim(-5, 310)
-    # symmetric range from the data itself, 10% beyond the largest
-    # magnitude sample, so the s = 190 m peak (above the old fixed +-1.6 m
-    # limit) is no longer clipped
-    ylim = float(np.nanmax(np.abs(dz[ok]))) * 1.1
+    ok2 = np.isfinite(dz2)
+    assert int(ok2.sum()) == rep["n_stations"], (ok2.sum(), rep["n_stations"])
+    assert round(rep["rms"], 2) == 0.37, rep["rms"]
+    assert np.allclose(s, s2), "the two series are on different station axes"
+
+    reg_lw, reg_ls, reg_color = 0.7, (0, (4, 2)), "0.4"
+    sigma_tau = PN["reg_sigma_tau_m"]
+    assert abs(sigma_tau - 1.5) < 0.05, sigma_tau
+
+    ax.plot(s, dz, lw=0.9, color=MPL["blue"], alpha=0.65, zorder=1)
+    ax.plot(s2[ok2], dz2[ok2], lw=0.9, color=MPL["orange"], alpha=0.65, zorder=1)
+    ax.fill_between(mids, means - stds, means + stds, color=C["envelope"],
+                    alpha=0.15, lw=0, zorder=2)
+    ax.plot(mids, means, lw=1.5, color=C["envelope"], marker="o", ms=3, zorder=4)
+    ax.axhline(0, color="0.5", lw=0.6, ls="--")
+    ax.axhline(sigma_tau, color=reg_color, lw=reg_lw, ls=reg_ls, zorder=3)
+    ax.axhline(-sigma_tau, color=reg_color, lw=reg_lw, ls=reg_ls, zorder=3)
+
+    # symmetric range from the data and the registration band
+    ylim = 1.1 * max(float(np.nanmax(np.abs(dz))), float(np.nanmax(np.abs(dz2))),
+                     float(np.max(np.abs(means) + stds)), sigma_tau)
     ax.set_ylim(-ylim, ylim)
+    ax.set_xlim(-5, 310)
     ax.set_xlabel("Distance along tube $s$ (m)")
-    ax.set_ylabel("Ceiling difference,\nflight 1 minus flight 2 (m)")
-    ax.legend(loc="upper left", ncol=3, handletextpad=0.5, columnspacing=1.2,
-              handlelength=1.6, borderaxespad=0.2)
-    print(f"fig3 c: {int(ok.sum())} stations, median {rep['median']:.3f} m, "
-          f"RMS {rep['rms']:.3f} m, 5-95% {rep['p5']:.2f} to {rep['p95']:.2f} m")
+    ax.set_ylabel("Ceiling difference from\nthe offline map of flight 1 (m)")
+    # two rows: the two series, then the zone statistic, then the band
+    handles = [Line2D([], [], lw=0.9, color=MPL["blue"], alpha=0.65,
+                      label="Onboard map minus offline map"),
+               Line2D([], [], lw=0.9, color=MPL["orange"], alpha=0.65,
+                      label=f"Flight 2 minus flight 1 (RMS {rep['rms']:.2f} m)"),
+               Line2D([], [], lw=1.5, color=C["envelope"], marker="o", ms=3,
+                      label="Mean of 80 m zones"),
+               Patch(facecolor=C["envelope"], alpha=0.15, label="Zone ±1 s.d."),
+               Line2D([], [], lw=reg_lw, ls=reg_ls, color=reg_color,
+                      label="±1.5 m registration band")]
+    ax.legend(handles=handles, loc="upper left", ncols=3, fontsize=5.5,
+              columnspacing=1.0, handletextpad=0.4, handlelength=1.4,
+              borderaxespad=0.2)
+    print(f"fig2 c: {int(np.isfinite(dz).sum())} onboard-minus-offline stations, "
+          f"zone means {np.round(means, 2).tolist()}; {int(ok2.sum())} "
+          f"flight 2 minus flight 1 stations, median {-rep['median']:.3f} m, "
+          f"RMS {rep['rms']:.3f} m; y range +-{ylim:.2f} m")
 
 
 def fig3():
-    """a overburden plan view, b flight-to-flight repeatability, c a long
-    section of the registered model; b and c the full page width, a the
-    same 162 mm box as b and c (not the full page; see the panel
-    manifest). The skylight constellation that was panel a here moves to
-    Extended Data Fig. 4 as its new panel a, and the oblique cutaway
-    render that was panel b is dropped from the paper (see
-    ed5_registration_consistency and the panel manifest for both)."""
+    """a overburden plan view, b registered long section, c the overburden
+    profile along the tube (drawn by the Extended Data script's
+    overburden_profile_panel, one implementation), all three stacked on the
+    outer column 2 to 178 mm. The distribution and span panels that used to
+    be c and d are Extended Data Fig. 6c, d."""
     fig = plt.figure(figsize=(180 * MM, 170 * MM))
-    # Vertical budget, top to bottom. a has no x-axis label (its ticks are
-    # off), so only its own letter needs clearance below it (5 mm); b and
-    # c each carry their own "Distance along tube s (m)" x-axis label, so
-    # the gap below each has to clear that label AND the letter below it
-    # (12 mm, as elsewhere in this pass). b and c then take up whatever
-    # of the remaining 170 mm is left, in equal halves, instead of the
-    # fixed 28/44 mm that left a's top matched to a nearly 20 mm blank
-    # margin at the top of the page.
-    # a's box is now exactly b and c's own axes box (16 to 178 mm, the same
-    # 162 mm width, y-axis line to the 300 m end), not the full page width
-    # it used before; a's height still follows from its own true aspect at
-    # that width, so it shrinks to match rather than being forced
-    w_a = 162.0
+    L_OUT, R_OUT = 2.0, 178.0          # outer column (mm)
+    w_a = R_OUT - L_OUT
     crx, cry = msf.rot(msf.cx, msf.cy)
     h_a = w_a * ((cry.max() - cry.min()) + 39.0) / ((crx.max() - crx.min()) + 40.0)
-    top_margin, gap_a, gap_bc, bottom_margin = 3.0, 5.0, 12.0, 12.0
-    h_bc = 170.0 - top_margin - h_a - gap_a - 2 * gap_bc - bottom_margin
-    h_b = h_c = h_bc / 2.0
+    # Vertical budget, top to bottom: top margin 3; a (5 mm below for its
+    # letter); b and its x-axis label plus letter (12 mm below); c to the
+    # remainder, with its label and letter in a 12 mm bottom margin.
+    top_margin, gap_a, gap_b, bottom_margin = 3.0, 5.0, 12.0, 12.0
+    h_b = 36.0
+    h_c = 170.0 - top_margin - h_a - gap_a - h_b - gap_b - bottom_margin
+    assert h_c >= 36.0, h_c
 
     y_c = bottom_margin
-    axc = mm_axes(fig, 16, y_c, 162, h_c)
-    # exaggeration=None: fill the 162 mm-wide box exactly as given, rather
-    # than forcing the old fixed 3x (which, at this panel's height, only
-    # filled about 60% of the box width and left the rest as blank margin
-    # on both sides); the resulting exaggeration is whatever that implies,
-    # printed here and written into the panel's own annotation
-    exag = msf.panel_c(axc, exaggeration=None)
-    axc.set_ylabel(ELEV_LABEL.replace(" (", "\n("))
-    axc.set_xlabel("Distance along tube $s$ (m)")
-    print(f"fig3 c: vertical exaggeration {exag:.2f}x at {162:.0f} x {h_c:.1f} mm")
-    # panel_c's own "vertical exaggeration" note stays at its original
-    # in-panel position (bottom-right, inside the conduit void) rather
-    # than below the axes, which left no room for the letter below it
-
-    y_b = y_c + h_c + gap_bc
-    axb = mm_axes(fig, 16, y_b, 162, h_b)
-    repeatability_panel(axb)
-
-    # a: overburden plan view, same box as b and c, true aspect
+    axc = mm_axes(fig, 16.0, y_c, 160.0, h_c)
+    ned.overburden_profile_panel(axc)
+    # labels added here and not in the shared panel: S1 to S3 above the
+    # skylight bands (the same reaches the panel shades, in order along the
+    # tube), a "skylight" key entry, and the screening term the text uses
+    bands_c = ned._roof_state()["bands"]
+    assert len(bands_c) == 3, bands_c
+    if not any(t_.get_text() in ("S1", "S2", "S3") for t_ in axc.texts):
+        for j, (lo, hi) in enumerate(bands_c):
+            axc.text(0.5 * (lo + hi), 0.85, f"S{j + 1}",
+                     transform=axc.get_xaxis_transform(), fontsize=6.5,
+                     fontweight="bold", color=MPL["orange"], ha="center",
+                     va="bottom")
+    hs_c, ls_c = axc.get_legend_handles_labels()
+    ls_c = ["excluded by geometric screening" if l.startswith("excluded by")
+            else l for l in ls_c]
+    if "skylight" not in [l.lower() for l in ls_c]:
+        hs_c.append(Rectangle((0, 0), 1, 1, fc=MPL["orange"], alpha=0.15, lw=0))
+        ls_c.append("skylight")
+    axc.legend(hs_c, ls_c, loc="upper right", ncol=4, handletextpad=0.5,
+               borderaxespad=0.2, columnspacing=1.2, handlelength=1.5)
+    y_b = y_c + h_c + gap_b
+    # panel_c locks an aspect (the vertical exaggeration), so its axes cannot
+    # be resized afterwards: draw it once to measure the label overhang, then
+    # redraw it in the box that puts its outer edges on L and R
+    def long_section(x, w):
+        ax_ = mm_axes(fig, x, y_b, w, h_b)
+        ex_ = msf.panel_c(ax_, exaggeration=None)
+        ax_.set_ylabel(ELEV_LABEL.replace(" (", "\n("))
+        ax_.set_xlabel("Distance along tube $s$ (m)")
+        return ax_, ex_
+    axb, _ = long_section(16.0, 162.0)
+    l_, r_ = fog.outer_lr_mm(fig, axb)
+    pos = axb.get_position()
+    Wmm = fig.get_size_inches()[0] / MM
+    dl, dr = pos.x0 * Wmm - l_, r_ - pos.x1 * Wmm
+    fig.delaxes(axb)
+    axb, exag = long_section(L_OUT + dl, (R_OUT - L_OUT) - dl - dr)
+    print(f"fig3 b: vertical exaggeration {exag:.2f}x at "
+          f"{axb.get_position().width * Wmm:.1f} x {h_b:.1f} mm")
     y_a = y_b + h_b + gap_a
-    axa = mm_axes(fig, 16, y_a, w_a, h_a)
+    axa = mm_axes(fig, L_OUT, y_a, w_a, h_a)
+    pos_a = axa.get_position()
     ned.overburden_plan(axa, background=ortho_background_sampler(),
                         sky_style=SKY_STYLE, panel_width_mm=w_a)
-    print(f"fig3 a: overburden plan {w_a:.0f} x {h_a:.1f} mm; "
-          f"b, c: {h_b:.1f} mm each")
+    # panel_b's own colour bar shrinks its host axes and is removed again by
+    # overburden_plan without restoring the box; restore it so the plan
+    # fills the column exactly
+    axa.set_position(pos_a)
+    print(f"fig3 a: overburden plan {w_a:.0f} x {h_a:.1f} mm; b {h_b:.1f} mm; "
+          f"c {R_OUT - L_OUT:.0f} x {h_c:.1f} mm")
+
     capitalise_labels(fig)
     clamp_fonts(fig)
+    fog.fit_outer(fig, axc, L_OUT, R_OUT)
+    fog.assert_outer(fig, [("a", axa, L_OUT, R_OUT), ("b", axb, L_OUT, R_OUT),
+                           ("c", axc, L_OUT, R_OUT)], label="fig3 ")
     place_letters(fig, [(axa, "a", "Overburden plan view", None, (0, 0)),
-                        (axb, "b", "Flight repeatability", None, (0, 0)),
-                        (axc, "c", "Registered long section", None, (0, 0))])
+                        (axb, "b", "Registered long section", None, (0, 0)),
+                        (axc, "c", "Overburden profile", None, (0, 0))])
     save(fig, "fig3_merged_model")
 
 
 # ================================================================== figure 4
 def fig4():
-    rows, s, x, y, tau, span, klass = mf.load_roof()
-    sig = float(rows[0]["sigma_tau"])
-    assert abs(sig - PN["reg_sigma_tau_m"]) < 1e-6, (sig, PN["reg_sigma_tau_m"])
-    it = klass == "intact"
-    excl = np.isin(klass, ["multipass", "inconsistent", "low_coverage", "no_dem"])
-    sky = klass == "skylight"
-    bands = mf.skylight_bands(s, klass)
-    mrows = list(csv.DictReader(open(OUT / "morphometry.csv")))
-    ok = [r for r in mrows if r["area"]]
-    ms_ = np.array([float(r["s"]) for r in ok])
-    A = np.array([float(r["area"]) for r in ok])
-    W = np.array([float(r["width"]) for r in ok])
-    Hh = np.array([float(r["height"]) for r in ok])
-    env = REV["envelope"]
-    beta, rho = env["beta"], env["rho_mid"]
-    print(f"fig4: n intact {it.sum()}, excluded {excl.sum()}, skylight {sky.sum()}, "
-          f"sigma band {sig:.2f} m, tau median {np.median(tau[it]):.2f}, "
-          f"beta {beta}, rho {rho}, skylight bands {bands}")
-
-    # left and right columns share the same top and bottom edges; the
-    # whole figure is shrunk to fit them (170 mm was never needed here)
-    xl, wl = 18.0, 100.0          # left column (along-tube panels)
-    xr, wr = 134.0, 42.0          # right column
-    y0 = 12.0                     # shared bottom edge
-    y_top = 136.0                 # shared top edge (a and d)
-    fig_h = 146.0                 # clears ax2's secondary top axis on d
-    fig = plt.figure(figsize=(180 * MM, fig_h * MM))
-    smax = float(s.max())
-
-    def bands_on(ax, ymax=1.0):
-        for lo, hi in bands:
-            ax.axvspan(lo, hi, ymax=ymax, color=MPL["orange"], alpha=0.15, lw=0)
-
-    # a: plan in the principal-axis frame
-    XY = np.column_stack([x, y])
-    ctr = XY.mean(0)
-    _, _, Vt = np.linalg.svd(XY - ctr, full_matrices=False)
-    uv = (XY - ctr) @ Vt.T
-    u, v = uv[:, 0], uv[:, 1]
-    if u[-1] < u[0]:
-        u, v = -u, -v
-    h_a = 32.0
-    axa = mm_axes(fig, xl, y_top - h_a, wl, h_a)
-    axa.plot(u, v, color=C["tube"], lw=1.4)
-    for lo, hi in bands:
-        m = (s >= lo) & (s <= hi)
-        axa.plot(u[m], v[m], color=MPL["orange"], lw=3.0, solid_capstyle="butt")
-    for j, h in enumerate(HOLES):
-        i = np.argmin(np.hypot(x - h["centroid"][0], y - h["centroid"][1]))
-        axa.annotate(f"S{j+1}", (u[i], v[i]), xytext=(0, -9), textcoords="offset points",
-                     fontsize=6.5, fontweight="bold", color=MPL["orange"], ha="center")
-    for tick in range(0, int(smax) + 1, 50):
-        j = np.argmin(np.abs(s - tick))
-        axa.plot(u[j], v[j], "o", ms=2.2, mfc="w", mec=C["tube"], mew=0.6)
-        axa.annotate(f"{tick}", (u[j], v[j]), fontsize=6, color="0.3",
-                     xytext=(0, 5), textcoords="offset points", ha="center")
-    axa.set_aspect("equal")
-    axa.set_xlim(u.min() - 8, u.max() + 8)
-    axa.set_ylim(v.min() - 8, v.max() + 14)
-    axa.set_xlabel("Distance along the principal axis (m)")
-    axa.set_ylabel("Across (m)")
-    axa.text(u[0] - 1, v[0] - 4.5, "Entrance", fontsize=6, ha="left", va="top", color="0.3")
-
-    # b: area, then width and height, two strips; the lower strip (b2)
-    # carries the along-tube axis for the whole panel
-    h_b1, h_b2, b_gap = 16.0, 16.0, 2.0
-    y_b2 = 60.0
-    y_b1 = y_b2 + h_b2 + b_gap
-    axb1 = mm_axes(fig, xl, y_b1, wl, h_b1)
-    bands_on(axb1)
-    axb1.plot(ms_, A, lw=0.8, color=C["tube"])
-    axb1.set_ylabel("Area (m$^2$)")
-    axb1.set_xlim(0, smax); axb1.tick_params(labelbottom=False)
-    axb1.set_ylim(0, 1.1 * A.max())
-    axb1.set_yticks([0, 40, 80])
-    axb2 = mm_axes(fig, xl, y_b2, wl, h_b2)
-    bands_on(axb2)
-    axb2.plot(ms_, W, lw=0.8, color=C["tube"], label="Width")
-    axb2.plot(ms_, Hh, lw=0.8, color=MPL["green"], label="Height")
-    axb2.set_ylabel("Extent (m)")
-    axb2.set_xlim(0, smax)
-    axb2.set_xlabel("Distance along tube $s$ (m)")
-    axb2.legend(loc="upper right", ncols=2, handletextpad=0.4, handlelength=1.3,
-               columnspacing=1.0, borderaxespad=0.2)
-
-    # c: overburden profile with the systematic band
-    h_c = 36.0
-    axc = mm_axes(fig, xl, y0, wl, h_c)
-    bands_on(axc, ymax=0.84)                # key sits in the top strip, off the bands
-    # band on the station grid, broken where stations are not intact
-    tau_g = np.full(len(s), np.nan)
-    tau_g[it] = tau[it]
-    axc.fill_between(s, tau_g - sig, tau_g + sig, color=MPL["green"], alpha=0.18, lw=0,
-                     label=f"systematic band ±{sig:.1f} m")
-    axc.plot(s[it], tau[it], "o", ms=1.8, color=MPL["green"], label="intact roof")
-    if excl.any():
-        axc.plot(s[excl], np.full(excl.sum(), -0.8), "|", ms=5, color=C["flagged"],
-                 label="excluded by the consistency screen")
-    axc.axhline(0, color="k", lw=0.5)
-    axc.set_xlim(0, smax)
-    axc.set_ylim(-1.6, 19.5)
-    axc.set_yticks([0, 5, 10, 15])
-    axc.set_ylabel("Overburden $\\tau$ (m)")
-    axc.set_xlabel("Distance along tube $s$ (m)")
-    axc.legend(loc="upper right", ncol=3, handletextpad=0.5, borderaxespad=0.2,
-               columnspacing=1.2, handlelength=1.5)
-    for ax in (axb1, axb2, axc):
-        ax.spines["left"].set_position(("outward", 2))
-
-    # d: distribution with the shielding-mass axis on top
-    h_d = 40.0
-    axd = mm_axes(fig, xr, y_top - h_d, wr, h_d)
-    axd.hist(tau[it], bins=16, color=MPL["green"], alpha=0.9)
-    med = np.median(tau[it])
-    axd.axvline(med, color="k", lw=0.8)
-    axd.set_xlabel("Overburden $\\tau$ (m)")
-    axd.set_ylabel("Stations")
-    axd.spines["top"].set_visible(True)
-    ax2 = axd.twiny()
-    ax2.set_xlim(np.array(axd.get_xlim()) * rho / 10.0)     # m -> g cm^-2 at rho
-    ax2.set_xlabel("Shielding mass (g cm$^{-2}$)")
-    ax2.set_xticks([0, 1000, 2000, 3000])
-    comma_fmt(ax2, "x")
-    ax2.tick_params(labelsize=6)
-    ax2.spines["right"].set_visible(False)
-    print(f"fig4 d: shielding axis at rho {rho:.0f} kg m^-3 -> {rho / 10:.0f} g cm^-2 per m; "
-          f"median tau {med:.2f} m -> {med * rho / 10:.0f} g cm^-2 "
-          f"(paper_numbers shielding.median {PN['shielding']['median']})")
-
-    # e: overburden against span with the clamped-strip curves
-    h_e = y_top - h_d - 13.0 - y0  # gap below d for its letter and e's own top label
-    axe = mm_axes(fig, xr, y0, wr, h_e)
-    axe.scatter(span[it], tau[it], s=7, color=MPL["green"], lw=0, label="intact roof")
-    axe.scatter(span[sky], np.zeros(sky.sum()), s=11, marker="v", color=MPL["orange"],
-                lw=0, label="skylight collapse")
-    Ls = np.linspace(3, 33, 120)
-    ymax = 16.5
-    for st_mpa, ls, name in ((0.5, "--", "$\\sigma_t$ = 0.5 MPa"), (1.0, "-.", "1 MPa"),
-                             (2.5, ":", "2.5 MPa")):
-        yy = beta * rho * 9.81 * Ls ** 2 / (st_mpa * 1e6)
-        axe.plot(Ls, yy, "k", ls=ls, lw=0.7)
-        m_in = (yy <= ymax - 0.3) & (Ls <= 32.5)
-        xe, ye = Ls[m_in][-1], yy[m_in][-1]
-        if ye >= ymax - 1.5:            # leaves through the top: label to its left
-            axe.annotate(name, (xe, ye), xytext=(-3, -2), textcoords="offset points",
-                         fontsize=6, ha="right", va="top", color="0.2")
-        elif st_mpa < 2:                # leaves through the right edge: label above
-            axe.annotate(name, (xe, ye), xytext=(0, 3), textcoords="offset points",
-                         fontsize=6, ha="right", va="bottom", color="0.2")
-        else:                           # flattest curve: label below, clear of the points
-            axe.annotate(name, (xe, ye), xytext=(-2, -4), textcoords="offset points",
-                         fontsize=6, ha="right", va="top", color="0.2")
-    axe.set_xlim(0, 33)
-    axe.set_ylim(-0.8, ymax)
-    axe.set_xlabel("Local span $L$ (m)")
-    axe.set_ylabel("Overburden $\\tau$ (m)")
-    axe.legend(loc="lower right", bbox_to_anchor=(1.03, 0.03), handletextpad=0.3,
-               handlelength=1.0, borderaxespad=0.0, labelspacing=0.3)
-    print("fig4 e: curve check at L = 20 m, 1 MPa: tau_min = "
-          f"{beta * rho * 9.81 * 20 ** 2 / 1e6:.2f} m")
-
-    capitalise_labels(fig)
-    # reading order: left column a-c (plan, geometry, overburden),
-    # right column d, e (distribution, span)
-    place_letters(fig, [(axa, "a", "Centreline plan view", "L", (0, 0)),
-                        ([axb1, axb2], "b", "Cross-section geometry", "L", (0, 0)),
-                        (axc, "c", "Overburden profile", "L", (0, 0)),
-                        ([axd, ax2], "d", "Overburden distribution", "R", (0, 0)),
-                        (axe, "e", "Overburden vs span", "R", (0, 0))])
-    save(fig, "fig4_geometry_cover")
+    """The survey workflow diagram, the author's own matplotlib drawing
+    supplied as figures/system_architecture.pdf in the manuscript folder
+    (v13.6, 2026-11-11; no generator script in this repo). It is checked
+    here (one page, at most 180 x 170 mm, Nimbus Sans only) and staged as
+    fig4_system_architecture.pdf so qa() and the build gate see it under
+    the fig4_ stem. The 1970 survey figure that was Fig. 4 in v13 to v13.5
+    is Extended Data Fig. 7 again (ed8_survey1970 in the ED script)."""
+    import shutil
+    import subprocess
+    src = MS_FIGS / "system_architecture.pdf"
+    if not src.exists():
+        raise FileNotFoundError(f"{src} missing (author-supplied diagram)")
+    info = subprocess.run(["pdfinfo", str(src)], capture_output=True,
+                          text=True, check=True).stdout
+    pages = int([l for l in info.splitlines() if l.startswith("Pages")][0].split()[-1])
+    size = [l for l in info.splitlines() if l.startswith("Page size")][0]
+    pts = [float(v) for v in size.split(":")[1].split("pts")[0].split("x")]
+    w_mm, h_mm = pts[0] * 25.4 / 72, pts[1] * 25.4 / 72
+    fonts = subprocess.run(["pdffonts", str(src)], capture_output=True,
+                           text=True, check=True).stdout
+    names = sorted({l.split()[0].split("+")[-1]
+                    for l in fonts.splitlines()[2:] if l.strip()})
+    if pages != 1 or w_mm > 180.2 or h_mm > 170.2:
+        raise ValueError(f"system_architecture.pdf: {pages} page(s), "
+                         f"{w_mm:.1f} x {h_mm:.1f} mm")
+    if not names or not all(n.startswith("NimbusSans") for n in names):
+        raise ValueError(f"system_architecture.pdf fonts {names}")
+    dst = FIGS / "fig4_system_architecture.pdf"
+    shutil.copyfile(src, dst)
+    print(f"fig4: {src.name} {w_mm:.1f} x {h_mm:.1f} mm, fonts {names} "
+          f"-> {dst.name}")
 
 
 # ================================================================== figure 5
 def fig5():
-    """fig_planetary from make_figures, re-laid at 180 x 118 mm."""
-    real_figure, real_close = mf.plt.figure, mf.plt.close
-    holder = {}
+    """Transfer to planetary conditions, 180 mm wide.
+    a the overburden profile of the 276 retained stations with the 5 to 95%
+    band of the 20 noise realisations of three orbital-DTM configurations
+    (analysis_out_v10/orbital_profile_envelopes.csv, from
+    analysis/orbital_profile_envelopes.py); b aperture sizes of the
+    catalogued planetary pits and the three skylights as dot strips, with
+    the apertures that three postings of 1, 2, 5 and 20 m can resolve;
+    c maximum stable span against overburden for Earth, Mars and the Moon,
+    with the survey's interquartile cover and median marked on each curve.
+    make_figures.fig_planetary is left untouched for the standalone build."""
+    rows, s, x, y, tau, span, klass = mf.load_roof()
+    sig = float(rows[0]["sigma_tau"])
+    assert abs(sig - PN["reg_sigma_tau_m"]) < 1e-6, (sig, PN["reg_sigma_tau_m"])
+    assert round(PN["reg_sigma_tau_m"], 1) == 1.5, PN["reg_sigma_tau_m"]
+    it = klass == "intact"
+    bands = mf.skylight_bands(s, klass)
+    orb = json.loads((OUT / "orbital_dem_test.json").read_text())
+    rms_ref = {c_["config"]: c_["per_station_rms_m"]["mean"] for c_ in orb["configs"]}
+    envj = json.loads((OUT10 / "orbital_profile_envelopes.json").read_text())
+    env = list(csv.DictReader(open(OUT10 / "orbital_profile_envelopes.csv")))
+    assert len(env) == len(s) and np.allclose([float(r_["s"]) for r_ in env], s)
+    tb = np.array([float(r_["tau_baseline"]) for r_ in env])
+    assert np.allclose(tb[it], tau[it], atol=1e-4)
+    cfgs = [("hirise", "HiRISE-like 1 m / 0.3 m", MPL["blue"]),
+            ("lroc", "LROC-NAC-like 5 m / 1 m", MPL["orange"]),
+            ("ctx", "CTX-like 20 m / 3 m", "#9467bd")]
+    for key, name, _ in cfgs:
+        assert round(envj["configs"][name]["rms_mean_m"], 2) == round(rms_ref[name], 2), name
+    beta, rho = REV["envelope"]["beta"], REV["envelope"]["rho_mid"]
+    q25, q50, q75 = PN["tau"]["q25"], PN["tau"]["median"], PN["tau"]["q75"]
 
-    def sized_figure(*a, **k):
-        k["figsize"] = (180 * MM, 118 * MM)
-        holder["fig"] = real_figure(*a, **k)
-        return holder["fig"]
+    top, strip_a, h_a, gap_ab, strip_bc, h_bc, bottom = 3.0, 9.0, 52.0, 12.0, 9.0, 62.0, 12.0
+    H = top + strip_a + h_a + gap_ab + strip_bc + h_bc + bottom
+    assert H <= 170.0, H
+    fig = plt.figure(figsize=(180 * MM, H * MM))
+    y_bc = bottom
+    y_a = y_bc + h_bc + strip_bc + gap_ab
+    axa = mm_axes(fig, 16, y_a, 162, h_a)
+    axb = mm_axes(fig, 37, y_bc, 55, h_bc)
+    axc = mm_axes(fig, 112, y_bc, 66, h_bc)
 
-    mf.plt.figure, mf.plt.close = sized_figure, lambda *a, **k: None
-    try:
-        mf.fig_planetary(nature_colors=True)
-    finally:
-        mf.plt.figure, mf.plt.close = real_figure, real_close
-    fig = holder["fig"]
-    assert round(PN["reg_sigma_tau_m"], 1) == 1.5, PN["reg_sigma_tau_m"]   # dashed line label
-    axes = fig.axes
-    letters = []
-    for ax in axes:
-        t = ax.get_title(loc="left")
-        if t[:1] in "abc" and t[1:3] == "  ":
-            letters.append((ax, t[0]))
-        ax.set_title("", loc="left")
-    axa, axb, axc = [a for a, _ in letters]
-    axb.set_ylabel("Maximum stable span $L_{\\max}$ (m)")
-    axa.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}" if v >= 1 else ""))
-    axc.set_xlabel("Per-station overburden error, RMS (m)")
-    fig.subplots_adjust(left=0.16, right=0.985, top=0.95, bottom=0.10, wspace=0.30, hspace=0.45)
-    # the key of a hid the top of the impact-melt curve: move it above the axes
-    pos = axa.get_position()
-    dh = 11.0 / 118.0
-    axa.set_position([pos.x0, pos.y0, pos.width, pos.height - dh])
-    axa.legend(loc="lower left", bbox_to_anchor=(0, 1.0), frameon=False, fontsize=6,
-               handlelength=1.6, handletextpad=0.4, borderaxespad=0.0, labelspacing=0.25)
+    # ---- a: profile with the envelopes of the three configurations
+    for lo, hi in bands:
+        axa.axvspan(lo, hi, color=MPL["orange"], alpha=0.15, lw=0)
+    f = lambda k: np.where(it, np.array([float(r_[k]) if r_[k] else np.nan
+                                          for r_ in env]), np.nan)
+    handles = []
+    for key, name, col in reversed(cfgs):             # widest band at the back
+        lo, hi = f(f"{key}_p05"), f(f"{key}_p95")
+        axa.fill_between(s, lo, hi, color=col, alpha=0.30, lw=0, zorder=2)
+    for key, name, col in cfgs:
+        handles.append(matplotlib.patches.Patch(
+            facecolor=col, alpha=0.45,
+            label=f"{name}, RMS {rms_ref[name]:.2f} m"))
+    tau_g = np.where(it, tau, np.nan)
+    axa.fill_between(s, tau_g - sig, tau_g + sig, color=MPL["green"], alpha=0.18,
+                     lw=0, zorder=3)
+    axa.plot(s[it], tau[it], "o", ms=1.8, color=MPL["green"], zorder=4)
+    axa.axhline(0, color="k", lw=0.5)
+    base = [matplotlib.lines.Line2D([], [], marker="o", ls="", ms=2.5,
+                                    color=MPL["green"], label="Retained stations"),
+            matplotlib.patches.Patch(facecolor=MPL["green"], alpha=0.25,
+                                     label=f"±{sig:.1f} m systematic band")]
+    axa.set_xlim(-5, 310)
+    axa.set_ylim(-8.0, 21.0)
+    axa.set_yticks([-5, 0, 5, 10, 15, 20])
+    axa.set_xlabel("Distance along tube $s$ (m)")
+    axa.set_ylabel("Overburden $\\tau$ (m)")
+    axa.legend(handles=base + handles, loc="lower left", bbox_to_anchor=(-0.01, 1.0),
+               ncols=3, handlelength=1.4, handletextpad=0.4, columnspacing=1.2,
+               borderaxespad=0.0, labelspacing=0.25)
+    print("fig5 a: " + "; ".join(
+        f"{name} RMS {envj['configs'][name]['rms_mean_m']:.3f} m "
+        f"(orbital_dem_test.json {rms_ref[name]:.3f} m)" for _, name, _ in cfgs)
+        + f"; {int(it.sum())} retained stations")
+
+    # ---- b: aperture strips
+    cat = list(csv.DictReader(open(OUT / "planetary_catalogue.csv")))
+
+    def vals(rows_, key):
+        return np.array([float(r_[key]) for r_ in rows_ if (r_.get(key) or "").strip()])
+
+    mars = vals([r_ for r_ in cat if r_["body"] == "mars" and r_["type"] == "APC"],
+                "aperture_long_axis_m")
+    melt = vals([r_ for r_ in cat if r_["body"] == "moon"
+                 and r_["type"] == "pit (impact melt)"], "inner_long_axis_m")
+    mare = vals([r_ for r_ in cat if r_["body"] == "moon"
+                 and r_["type"] in ("pit (mare)", "pit (highland)")], "inner_long_axis_m")
+    ours = np.array([2 * h_["semi_major"] for h_ in HOLES])
+    assert (len(mars), len(melt), len(mare), len(ours)) == (131, 248, 18, 3)
+    pops = [("Mars pit craters,\nouter", mars, MPL["orange"]),
+            ("Lunar impact-melt\npits, inner", melt, MPL["blue"]),
+            ("Lunar mare and\nhighland pits, inner", mare, MPL["blue"]),
+            ("Raufarh\u00f3lshellir\nskylights", ours, MPL["green"])]
+    rng = np.random.default_rng(7)
+    ypos = np.arange(len(pops))[::-1].astype(float)
+    posts = [1.0, 2.0, 5.0, 20.0]
+    for g in posts:                       # an opening needs to be 3 postings wide
+        axb.axvline(3 * g, color="0.45", lw=0.6, ls=(0, (4, 2)), zorder=1)
+    for yp, (name, v, col) in zip(ypos, pops):
+        jit = rng.uniform(-0.28, 0.28, len(v)) if len(v) > 3 else np.zeros(len(v))
+        axb.scatter(v, yp + jit, s=3.5 if len(v) > 3 else 14, color=col,
+                    alpha=0.55 if len(v) > 20 else 1.0, lw=0,
+                    zorder=3 if len(v) > 3 else 6)
+        m = float(np.median(v))
+        axb.plot([m, m], [yp - 0.4, yp + 0.4], color="k", lw=1.5, zorder=5,
+                 solid_capstyle="butt")
+        print(f"fig5 b: {name.replace(chr(10), ' ')} n={len(v)}, median {m:.1f} m, "
+              f"range {v.min():.1f} to {v.max():.1f} m")
+    axb.set_xscale("log")
+    axb.set_xlim(2.0, 800.0)
+    axb.set_ylim(-0.6, len(pops) - 0.4)
+    axb.set_yticks(ypos)
+    axb.set_yticklabels([f"{n_}\n(n = {len(v_)})" for n_, v_, _ in pops])
+    axb.tick_params(axis="y", length=0)
+    axb.set_xticks([3, 10, 30, 100, 300])
+    axb.xaxis.set_major_formatter(FuncFormatter(lambda v_, _: f"{v_:g}"))
+    axb.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+    axb.set_xlabel("Aperture long axis (m)")
+    # posting labels above the axes, at the 3-posting widths
+    tf = matplotlib.transforms.blended_transform_factory(axb.transData, axb.transAxes)
+    for g in posts:
+        axb.text(3 * g, 1.015, f"{g:g} m", transform=tf, fontsize=6, ha="center",
+                 va="bottom", color="0.3")
+    axb.text(0.0, 1.095, "Dashed: three postings wide, for a posting of",
+             transform=axb.transAxes, fontsize=6, ha="left", va="bottom", color="0.3")
+    # which skylights the 3-post rule resolves, from orbital_dem_test.json
+    # (its S1 to S3 are ordered by size; the paper's S1 to S3 run along the
+    # tube, so the figure names the openings by the paper's numbering)
+    sizes = sorted(orb["skylight_anchor_resolvable_3post"]["1.0"])   # S1, S2, S3 by size
+    by_size = dict(zip(sizes, sorted(ours)))
+    geo = {2.83: "S2", 4.56: "S1", 9.34: "S3"}
+    name_of = {k: geo[round(v_, 2)] for k, v_ in by_size.items()}
+    for v_ in ours:
+        axb.annotate(geo[round(v_, 2)], (v_, ypos[-1]), xytext=(0, 4.5),
+                     textcoords="offset points", fontsize=6, ha="center", va="bottom",
+                     color=MPL["green"], zorder=8, path_effects=halo(lw=2.2))
+    lines = []
+    for g in posts[:3]:
+        res = orb["skylight_anchor_resolvable_3post"][f"{g:.1f}"]
+        got = sorted(name_of[k] for k, ok_ in res.items() if ok_)
+        # the rule itself, re-derived from the sizes, must give the same answer
+        assert sorted(geo[round(v_, 2)] for v_ in ours if v_ >= 3 * g) == got, (g, got)
+        lines.append(f"{g:g} m: " + (", ".join(got) if got else "none"))
+    assert not any(orb["skylight_anchor_resolvable_3post"]["20.0"].values())
+    axb.text(12.0, ypos[-1], "Skylights resolved at\n" + "\n".join(lines), fontsize=6,
+             ha="left", va="center", color="0.15", zorder=7,
+             bbox=dict(facecolor="w", edgecolor="none", pad=0.8, alpha=0.9))
+
+    # ---- c: maximum stable span, Earth, Mars, Moon, with the survey cover
+    taus = np.linspace(0.3, 15.5, 200)
+    g_body = (("Earth", 9.81, MPL["green"]), ("Mars", 3.71, MPL["orange"]),
+              ("Moon", 1.62, MPL["blue"]))
+    lmax = lambda tt, g, st=1e6: np.sqrt(st * np.asarray(tt, float) / (beta * rho * g))
+    for body, g, col in g_body:
+        axc.fill_between(taus, lmax(taus, g, 0.5e6), lmax(taus, g, 2.5e6),
+                         color=col, alpha=0.18, lw=0)
+        axc.plot(taus, lmax(taus, g), color=col, lw=1.3)
+        tt = np.linspace(q25, q75, 40)
+        axc.plot(tt, lmax(tt, g), color=col, lw=4.0, solid_capstyle="butt", alpha=0.95)
+        axc.plot([q50], [lmax(q50, g)], "o", ms=4.5, mfc=col, mec="k", mew=0.8, zorder=6)
+        print(f"fig5 c: {body} g {g}: L_max at tau median {q50:.2f} m (1 MPa) = "
+              f"{float(lmax(q50, g)):.1f} m; interquartile {q25:.2f} to {q75:.2f} m "
+              f"-> {float(lmax(q25, g)):.1f} to {float(lmax(q75, g)):.1f} m")
+    axc.set_xlim(0, 15.5)
+    axc.set_ylim(0, 135)
+    axc.set_xlabel("Overburden $\\tau$ (m)")
+    axc.set_ylabel("Maximum stable span $L_{\\max}$ (m)")
+    hdl = [matplotlib.lines.Line2D([], [], color=col, lw=1.3, label=body)
+           for body, _, col in g_body]
+    hdl.append(matplotlib.lines.Line2D([], [], color="0.35", lw=4.0, solid_capstyle="butt",
+                                       marker="o", ms=4.5, mfc="0.35", mec="k",
+                                       markevery=[0], label="Survey cover (quartiles, median)"))
+    axc.legend(handles=hdl, loc="upper left", handlelength=1.8, handletextpad=0.5,
+               borderaxespad=0.2, labelspacing=0.3)
+
     capitalise_labels(fig)
     clamp_fonts(fig)
-    place_letters(fig, [(axa, "a", "Catalogued aperture sizes", "T", (0, 0)),
-                        (axb, "b", "Stable span model", None, (0, 0)),
-                        (axc, "c", "Survival under degraded DTM", "T", (0, 0))])
+    L_OUT, R_OUT, gap_bc_mm = 2.0, 178.0, 4.0
+    w_half = (R_OUT - L_OUT - gap_bc_mm) / 2.0
+    box_b, box_c = (L_OUT, L_OUT + w_half), (R_OUT - w_half, R_OUT)
+    fog.fit_outer(fig, axa, L_OUT, R_OUT)
+    fog.fit_outer(fig, axb, *box_b)
+    fog.fit_outer(fig, axc, *box_c)
+    fog.assert_outer(fig, [("a", axa, L_OUT, R_OUT), ("b", axb, *box_b),
+                           ("c", axc, *box_c)], label="fig5 ")
+    place_letters(fig, [(axa, "a", "Profile under degraded surface models", None, (0, 0)),
+                        (axb, "b", "Aperture sizes", "bc", (0, 0)),
+                        (axc, "c", "Stable span and survey cover", None, (0, 0))])
     save(fig, "fig5_planetary")
 
 

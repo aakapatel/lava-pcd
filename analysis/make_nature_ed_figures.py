@@ -1,6 +1,6 @@
 """Extended Data items for the Nature initial submission (plan/13, Step 4).
 
-Ten items, each a PDF plus a 300 dpi PNG in analysis_out_v10/figures_nature/:
+Ten items (plus ed8, now a main figure), each a PDF plus a 300 dpi PNG in analysis_out_v10/figures_nature/:
 
     ed1_site_photos              skylights, interior, FPV frames (rasters)
     ed2_platform_architecture    platform photo, behaviour tree (vector redraw)
@@ -10,7 +10,12 @@ Ten items, each a PDF plus a 300 dpi PNG in analysis_out_v10/figures_nature/:
     ed5_registration_consistency registration validation + consistency screen
     ed6_centreline_morphometry   centreline, sections, sinuosity, aspect ratio
     ed7_dem_validation           ArcticDEM check + orbital-quality profile
-    ed8_survey1970               the 1970 survey and the road crossing
+    ed8_survey1970               the 1970 survey and the road crossing (now main-text
+                                 Fig. 4: make_nature_figures.fig4 calls it with
+                                 stem "fig4_survey1970"; not in ITEMS any more)
+    ed9_geometry_profiles        ED Fig. 6: centreline plan, cross-section
+                                 geometry, overburden profile (file stem
+                                 ed9_ is ED Fig. 6; see the manifest)
     ed_table1_missions           mission summary of the two long flights
     ed_table2_planner_params     platform configuration + planner parameters
 
@@ -43,7 +48,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # The v9 (orthometric) run is the paper run; the imported modules read their
 # inputs from these variables at import time, so they are fixed before import.
-os.environ.setdefault("ANALYSIS_OUT", str(ROOT / "analysis_out_v9"))
+os.environ.setdefault("ANALYSIS_OUT", str(ROOT / "analysis_out_v14"))
 os.environ.setdefault("ROOF_DEM_PCD", "maps/aerial_isn16_ortho_dem.pcd")
 os.environ.setdefault("EDFIG_SHELL_PCD", str(ROOT / "maps/flf_30cm_ed_ortho.pcd"))
 os.environ.setdefault("EDFIG_SECT_PCD", str(ROOT / "maps/flf_10cm_ed_ortho.pcd"))
@@ -67,7 +72,7 @@ import behaviour_tree as bt  # noqa: E402
 import make_ed_figures as edf  # noqa: E402
 import orbital_dem_test as odt  # noqa: E402
 import survey1970_compare as s70  # noqa: E402
-from make_figures import skylight_bands  # noqa: E402
+from make_figures import skylight_bands, load_roof  # noqa: E402
 
 OUT = Path(os.environ["ANALYSIS_OUT"])
 OUT_LEGACY = ROOT / "analysis_out"          # 4-DOF baseline + Ed transforms
@@ -104,7 +109,7 @@ ED4_CLASS_COLOUR = {"intact": MPL["green"], "skylight": MPL["orange"],
                     "multipass": "#7f7f7f", "inconsistent": "#d62728"}
 FONT = "Nimbus Sans"
 # the overburden analysis' own systematic registration uncertainty, drawn
-# as the +/-1.5 m band on Fig. 2c (reg_two_slam) for scale
+# as the +/-1.5 m band on Fig. 2c (make_nature_figures.ceiling_consistency_panel)
 PN = json.loads((OUT / "paper_numbers.json").read_text())
 
 plt.rcParams.update({
@@ -276,6 +281,9 @@ def freeze_layout(fig):
 
 
 def save(fig, stem: str):
+    import figure_outer_grid as fog
+    if os.environ.get("OUTER_REPORT"):
+        fog.report_all(fig, label=f"{stem} ")
     FIGS.mkdir(parents=True, exist_ok=True)
     pdf, png = FIGS / f"{stem}.pdf", FIGS / f"{stem}.png"
     fig.savefig(pdf)
@@ -385,33 +393,107 @@ def draw_table(fig, x, y, w, header, rows, col_w, align=None,
 # ----------------------------------------------------------------------
 # ED 1: site photographs (rasters)
 # ----------------------------------------------------------------------
+# Scale bars on the photographs of panel a (reviewer, 2026-12-02). These are
+# perspective photographs, so a bar holds at one depth only: each is derived
+# from the robot's apparent size and drawn beside the robot. Reference
+# dimension: rotor span about 0.8 m (Extended Data Fig. 2 legend). Pixel
+# measurements were made by eye on enlarged crops of skylights.png
+# (1740 x 616 px); x, y are source pixels.
+#   centre photograph: the hovering robot is seen head-on; blade tip to blade
+#     tip x = 1031 to 1144, 113 +/- 4 px, so 141 px per metre. The lidar cage
+#     is 25 px wide and the motors 79 px apart in the same view.
+#   left photograph: the robot stands on the floor; its cage is 20 px wide
+#     (0.80 of the centre view, so a span of 90 px) and the stopped blades
+#     reach x = 261 to 343 (82 px); the mean, 86 px, gives 108 px per metre.
+#   right photograph: the hovering robot is small; cage 13 +/- 1.5 px wide
+#     (0.52 of the centre view) and motors 42 px apart (0.53), so a span of
+#     59 px and 73 px per metre.
+# Uncertainty of the bar length: about 10% (centre), 15% (left), 20% (right),
+# from the pixel measurement, the unknown heading of the robot and the
+# rounded 0.8 m reference. Panels b (no robot, no measured feature
+# identifiable) and c (wide-angle onboard camera) carry no bar.
+ED1_SCALE_BARS = [    # (x centre, y of the bar, pixels per metre) in skylights.png
+    (302.0, 581.0, 108.0),
+    (1087.5, 329.0, 141.0),
+    (1580.0, 281.0, 73.0),
+]
+ED1_BAR_LABEL = "approx. 1 m at the robot"
+
+
+def photo_scale_bar(ax, src_w, xc, y, px_per_m, label=ED1_BAR_LABEL):
+    """White 1 m bar with a thin dark outline, its label centred below, in
+    the pixel frame of the source raster (src_w px wide; the displayed array
+    may have been resampled by image_panel)."""
+    k = ax.images[0].get_array().shape[1] / src_w
+    halo = [pe.withStroke(linewidth=1.0, foreground="0.1")]
+    x0, x1 = (xc - px_per_m / 2) * k, (xc + px_per_m / 2) * k
+    ax.plot([x0, x1], [y * k, y * k], color="w", lw=1.4, solid_capstyle="butt",
+            path_effects=[pe.withStroke(linewidth=2.4, foreground="0.1")],
+            scalex=False, scaley=False, zorder=5)
+    ax.annotate(label, (xc * k, y * k), xytext=(0, -2.5), textcoords="offset points",
+                ha="center", va="top", fontsize=6, color="w", path_effects=halo,
+                zorder=6)
+
+
 def ed1_site_photos():
+    """Three photo mosaics at ONE common width (author's request of
+    2026-11-11, v13.3): the largest width at which the three rasters,
+    stacked with the 4 mm top margin and 5.5 mm letter gaps, still fit
+    the 170 mm page. Before v13.3 each mosaic was as wide as its own
+    300 dpi floor allowed (140, 170 and 122 mm), so the three had
+    different widths. At the common width the dpi floor is relaxed to
+    250 dpi for the two smaller rasters; the resulting dpi of each is
+    printed. All three sit at the common outer left edge (2 mm)."""
+    names = ["skylights.png", "lava_tube_merged.png", "fpv_combo.png"]
+    top, gap, x0 = 4.0, 5.5, 2.0
+    aspects = []
+    for n in names:
+        ph, pw = load_png(n).shape[:2]
+        aspects.append(ph / pw)
+    w = (170.0 - top - 3 * gap) / sum(aspects)
+    w = min(w, 176.0)
+    print(f"    ed1: common width {w:.1f} mm (aspects "
+          f"{', '.join(f'{a:.3f}' for a in aspects)})")
     fig = new_fig(170.0)
-    # each raster at most as wide as 300 dpi allows, left-aligned, with
-    # 5.5 mm gaps left for the letters and descriptors below
-    y = 4.0
-    _, h = image_panel(fig, "skylights.png", 0, y, 140.0, letter="a",
-                       desc="Skylights from inside")
-    y += h + 5.5
-    _, h = image_panel(fig, "lava_tube_merged.png", 0, y, 170.0, letter="b",
-                       desc="Interior surfaces")
-    y += h + 5.5
-    _, h = image_panel(fig, "fpv_combo.png", 0, y, 122.0, letter="c",
-                       desc="Onboard camera views")
-    y += h + 5.5
-    if y > 170.0:
+    y = top
+    letters = [("a", "Skylights from inside"), ("b", "Interior surfaces"),
+               ("c", "Onboard camera views")]
+    for n, (letter, desc) in zip(names, letters):
+        ax_, h = image_panel(fig, n, x0, y, w, letter=letter, desc=desc,
+                             min_dpi=250.0)
+        if n == "skylights.png":
+            src_w = Image.open(RASTERS / n).size[0]
+            if src_w != 1740:
+                raise RuntimeError("skylights.png changed size; the scale-bar "
+                                   "pixel measurements no longer apply")
+            for xc, yb, ppm in ED1_SCALE_BARS:
+                photo_scale_bar(ax_, src_w, xc, yb, ppm)
+                print(f"    ed1 a: 1 m bar at x = {xc:.0f} px, {ppm:.0f} px "
+                      f"= {ppm * w / src_w:.1f} mm on the page")
+        y += h + gap
+    if y > 170.0 + 1e-6:
         raise ValueError(f"ed1 content {y:.1f} mm exceeds 170 mm")
-    fig.set_size_inches(W_MM * MM, y * MM)   # trim to content
-    _refit_axes(fig, 170.0, y)
+    # trim the page to the content in both directions (v13.3: no blank
+    # column to the right of the mosaics); the tex places this file at
+    # its own width, not through \fullfig, so it is not stretched back
+    fig_w = x0 + w + 2.0
+    print(f"    ed1: page trimmed to {fig_w:.1f} x {y:.1f} mm")
+    fig.set_size_inches(fig_w * MM, y * MM)
+    _refit_axes(fig, 170.0, y, W_MM, fig_w)
     save(fig, "ed1_site_photos")
 
 
-def _refit_axes(fig, old_h, new_h):
-    """Axes were placed against the old page height; rescale to the new."""
+def _refit_axes(fig, old_h, new_h, old_w=None, new_w=None):
+    """Axes were placed against the old page height (and width, when
+    given); rescale their fractional positions so they keep their mm
+    positions on the new page."""
+    if old_w is None or new_w is None:
+        old_w = new_w = 1.0
     for ax in fig.axes:
         l, b, w, h = ax.get_position().bounds
         top = (1 - b - h) * old_h
-        ax.set_position([l, 1 - (top + h * old_h) / new_h, w, h * old_h / new_h])
+        ax.set_position([l * old_w / new_w, 1 - (top + h * old_h) / new_h,
+                         w * old_w / new_w, h * old_h / new_h])
 
 
 # ----------------------------------------------------------------------
@@ -484,22 +566,77 @@ def ed2_platform_architecture():
 # ----------------------------------------------------------------------
 # ED 3: planner behaviour (rasters)
 # ----------------------------------------------------------------------
+# burnt-in labels of the two ED 3 screenshots, erased and redrawn as 7 pt text
+# (pixel boxes of the full-resolution arrays; see label_replace.py)
+ED3_MASKS = {
+    "inaccessible_frontier_instance.png": [
+        (320, 4270, 2210, 4440),      # "Informative local frontier"
+        (840, 4715, 2290, 5070),      # "Vertex leading to an inaccessible tube"
+    ],
+    "global_graph_views.png": [
+        (3880, 70, 4690, 230),        # "Side view"
+        (3880, 1065, 4690, 1270),     # "Top view"
+    ],
+}
+ED3_TEXTS = {
+    "inaccessible_frontier_instance.png": [
+        dict(x=335, y=4430, s="Informative local frontier", ha="left", va="bottom"),
+        dict(x=2290, y=4900, s="Vertex leading to\nan inaccessible tube", ha="right", va="center"),
+    ],
+    "global_graph_views.png": [
+        dict(x=4677, y=79, s="Side view", ha="right", va="top"),
+        dict(x=4677, y=1082, s="Top view", ha="right", va="top"),
+    ],
+}
+
+
+def image_panel_labels(fig, name, x, y, w, h, masks, texts, arrows=(), max_dpi=450.0,
+                       min_dpi=300.0):
+    """Like image_panel, but erases the burnt-in labels in `masks` and draws
+    `texts` (and `arrows`) as vector text in image-pixel coordinates."""
+    import label_replace as lr
+    img = load_png(name)
+    ph, pw = img.shape[:2]
+    for box in masks:
+        img, n = lr.mask_whitish(img, box)
+        print(f"    mask {name} box {box}: {n} px erased")
+    dpi = pw / (w * MM)
+    if dpi < min_dpi:
+        raise ValueError(f"{name}: {dpi:.0f} dpi at {w:.1f} mm (< {min_dpi})")
+    if dpi > max_dpi:
+        f = max_dpi / dpi
+        img = np.asarray(Image.fromarray(img).resize(
+            (int(round(pw * f)), int(round(ph * f))), Image.LANCZOS))
+    ax = ax_mm(fig, x, y, w, h)
+    ax.imshow(img, extent=(0, pw, ph, 0), interpolation="none", aspect="auto")
+    ax.set_xlim(0, pw)
+    ax.set_ylim(ph, 0)
+    ax.set_axis_off()
+    lr.draw_labels(ax, texts, arrows)
+    print(f"    {name}: {w:.1f} x {h:.1f} mm, {min(dpi, max_dpi):.0f} dpi embedded "
+          f"({dpi:.0f} dpi native)")
+    return ax
+
+
 def ed3_planner_behaviour():
-    """Two panels. The information-gain viewpoint scoring that used to open
-    this item is now Figure 2b, so what were b and c are now a and b."""
-    fig = new_fig(170.0)
-    y = 4.0
-    ib = load_png("inaccessible_frontier_instance.png").shape
-    ic = load_png("global_graph_views.png").shape
-    rb, rc_ = ib[1] / ib[0], ic[1] / ic[0]
-    hrow = (180.0 - 4.0) / (rb + rc_)
-    _, _ = image_panel(fig, "inaccessible_frontier_instance.png", 0, y,
-                       rb * hrow, letter="a", desc="Frontier pruning", max_dpi=450.0)
-    _, _ = image_panel(fig, "global_graph_views.png", rb * hrow + 4.0, y,
-                       rc_ * hrow, letter="b", desc="Rolling global graph", max_dpi=450.0)
-    y += hrow + 6.0
-    fig.set_size_inches(W_MM * MM, y * MM)
-    _refit_axes(fig, 170.0, y)
+    """Two panels on one row at one height filling the outer column 2 to
+    178 mm with a 2 mm gap: a frontier pruning (photo over graph), b rolling
+    global graph (side over top view). Burnt-in labels are redrawn at 7 pt."""
+    import figure_outer_grid as fog
+    L_OUT, R_OUT, GAP, TOP, LET = 2.0, 178.0, 2.0, 3.0, 5.5
+    na, nb = "inaccessible_frontier_instance.png", "global_graph_views.png"
+    ia, ib = load_png(na).shape, load_png(nb).shape
+    ra, rb = ia[1] / ia[0], ib[1] / ib[0]
+    h = (R_OUT - L_OUT - GAP) / (ra + rb)
+    H = TOP + h + LET
+    fig = new_fig(H)
+    ax_a = image_panel_labels(fig, na, L_OUT, TOP, ra * h, h, ED3_MASKS[na], ED3_TEXTS[na])
+    ax_b = image_panel_labels(fig, nb, L_OUT + ra * h + GAP, TOP, rb * h, h,
+                              ED3_MASKS[nb], ED3_TEXTS[nb])
+    fog.assert_outer(fig, [("a", ax_a, L_OUT, L_OUT + ra * h),
+                           ("b", ax_b, R_OUT - rb * h, R_OUT)], label="ed3 ")
+    place_letters(fig, [(ax_a, "a", "Frontier pruning"), (ax_b, "b", "Rolling global graph")])
+    print(f"    ed3: both panels {h:.1f} mm tall, figure 180 x {H:.1f} mm")
     save(fig, "ed3_planner_behaviour")
 
 
@@ -645,78 +782,6 @@ def reg_ceiling_two_solutions(ax):
     ax.legend(loc="upper left", ncols=3, columnspacing=1.0)
 
 
-def reg_two_slam(ax, chain=None):
-    """Ceiling offset between the onboard (DLIO) and offline (FAST-LIO)
-    reconstructions of the principal flight, on the v9 centreline's own s
-    axis (the same axis Figs. 3 and 4 use; the same physical place is
-    s = 219 m here and s = 194 m in Fig. 3b): a line plot of the mean with
-    the standard deviation as a faint band, as asked. The per-station
-    series (from analysis/ceiling_offset_stations.py, which repeats the
-    validation block of chain_flf_to_ed.py on the v9 centreline, without
-    re-running its GICP solve) is drawn as a thin, light line behind it;
-    the four 80 m zone means and standard deviations in
-    analysis_out_v10/ceiling_offset_zones_v9.json (written by the same
-    script) are drawn as a single line joining the zone centres, with the
-    +/-1 s.d. band joined the same way between zones (not a
-    stepped/disjoint rendering). A sparse tail of stray returns above the
-    roof in the offline map, present only between about s = 192 and 202 m,
-    pulls the 99th-percentile ceiling down there by up to 2 m; this is a
-    known artefact of the offline map at those stations (absent from the
-    onboard map and from the second flight) and is left in the plot, not
-    removed. The +/-1.5 m registration band (paper_numbers.json
-    reg_sigma_tau_m, the systematic uncertainty of the overburden
-    analysis) is drawn as two light dashed lines, so the panel reads as
-    "onboard and offline agree well within the uncertainty the overburden
-    result already carries", not as a claim of some other accuracy.
-    `chain` is accepted but unused; kept so existing call sites do not need
-    to change."""
-    stations = ROOT / "analysis_out_v10" / "ceiling_offset_stations.csv"
-    zones_path = ROOT / "analysis_out_v10" / "ceiling_offset_zones_v9.json"
-    if not stations.exists():
-        raise FileNotFoundError(f"{stations} missing; run "
-                                "analysis/ceiling_offset_stations.py first")
-    if not zones_path.exists():
-        raise FileNotFoundError(f"{zones_path} missing; run "
-                                "analysis/ceiling_offset_stations.py first")
-    rows = list(csv.DictReader(open(stations)))
-    s = np.array([float(r["s"]) for r in rows])
-    dz = np.array([float(r["dz"]) if r["dz"] else np.nan for r in rows])
-    ax.plot(s, dz, lw=0.9, color=C["tube"], alpha=0.55, zorder=1)
-    zones = json.loads(zones_path.read_text())["zones"]
-    mids, means, stds = [], [], []
-    for k, v in sorted(zones.items(), key=lambda kv: float(kv[0][1:].split("-")[0])):
-        lo, hi = (float(q) for q in k[1:].split("-"))
-        mids.append((lo + hi) / 2); means.append(v["mean"]); stds.append(v["std"])
-    means, stds = np.array(means), np.array(stds)
-    ax.fill_between(mids, means - stds, means + stds, color=C["envelope"],
-                    alpha=0.15, lw=0, zorder=2)
-    ax.plot(mids, means, lw=1.5, color=C["envelope"], marker="o", ms=3,
-            zorder=4)
-    ax.axhline(0, color="0.5", lw=0.6, ls="--")
-
-    sigma_tau = PN["reg_sigma_tau_m"]
-    assert abs(sigma_tau - 1.5) < 0.05, sigma_tau
-    reg_lw, reg_ls, reg_color = 0.7, (0, (4, 2)), "0.4"
-    ax.axhline(sigma_tau, color=reg_color, lw=reg_lw, ls=reg_ls, zorder=3)
-    ax.axhline(-sigma_tau, color=reg_color, lw=reg_lw, ls=reg_ls, zorder=3)
-
-    ylim = 1.1 * max(np.nanmax(np.abs(dz)), float(np.max(np.abs(means) + stds)),
-                     sigma_tau)
-    ax.set_ylim(-ylim, ylim)
-    ax.set_xlabel("Distance along tube $s$ (m)")
-    # sign as in chain_flf_to_ed.py: p99 ceiling of DLIO minus FAST-LIO
-    ax.set_ylabel("Ceiling, onboard minus\noffline map (m)")
-    handles = [Line2D([], [], lw=0.9, color=C["tube"], alpha=0.55,
-                      label="Per-station offset"),
-               Line2D([], [], lw=1.5, color=C["envelope"], marker="o", ms=3,
-                      label="Mean of 80 m zones"),
-               Patch(facecolor=C["envelope"], alpha=0.15, label="Zone ±1 s.d."),
-               Line2D([], [], lw=reg_lw, ls=reg_ls, color=reg_color,
-                      label="±1.5 m registration band")]
-    ax.legend(handles=handles, loc="upper left", ncols=2, fontsize=5.5,
-              columnspacing=1.0, handletextpad=0.4, handlelength=1.4)
-
-
 def _class_marker(cls):
     """The two rare classes get a larger, black-edged marker so they stay
     visible under a deuteranopia simulation (pink vs green collapses)."""
@@ -725,16 +790,48 @@ def _class_marker(cls):
     return dict(s=4, lw=0)
 
 
+def load_column_stat_two():
+    """The column statistic at the v9 stations under both registrations
+    (analysis/column_stat_two_registrations.py, analysis_out_v10). The
+    final-registration column must be the ghost_frac of the v9 roof table."""
+    rows = list(csv.DictReader(open(OUT10 / "column_stat_two_registrations.csv")))
+    g = lambda k: np.array([float(r[k]) for r in rows])
+    return g("s"), g("frac_final"), g("frac_centroid")
+
+
 def cons_column_stat(ax, s, ghost, klass):
+    """Both registration solutions on one axis from zero: the centroid-matched
+    solution as a line in the green of panel c, the final (slice)
+    registration as the station dots coloured by class as in panel e."""
+    s2, g_final, g_cen = load_column_stat_two()
+    if not (np.array_equal(s2, s) and
+            np.array_equal(np.isnan(g_final), np.isnan(ghost)) and
+            np.nanmax(np.abs(g_final - ghost)) < 1e-9):
+        raise RuntimeError("column_stat_two_registrations.csv does not match the "
+                           "ghost_frac of the v9 roof table; rerun "
+                           "analysis/column_stat_two_registrations.py")
+    ax.plot(s2, g_cen, lw=0.9, color=MPL["green"], zorder=2)
     for cls, col in ED4_CLASS_COLOUR.items():
         m = klass == cls
         if m.any():
-            ax.scatter(s[m], np.clip(ghost[m], 0, 1), color=col,
-                       **_class_marker(cls))
+            kw = _class_marker(cls)
+            kw["zorder"] = max(kw.get("zorder", 3), 3)
+            # the dots sit on the axis at zero: drawn whole, not clipped
+            ax.scatter(s[m], np.clip(ghost[m], 0, 1), color=col, clip_on=False, **kw)
     ax.axhline(0.05, color="k", lw=0.7, ls="--")
-    ax.annotate("5% screen threshold", (0.99, 0.055),
+    ax.annotate("5% screen threshold", (0.99, 0.065),
                 xycoords=("axes fraction", "data"), ha="right", va="bottom",
                 fontsize=6, color="0.25")
+    top = 0.1 * np.ceil(np.nanmax(g_cen) / 0.1 + 1e-9)
+    ax.set_ylim(0, top)
+    ax.legend([Line2D([], [], color=MPL["green"], lw=0.9),
+               Line2D([], [], color=ED4_CLASS_COLOUR["intact"], marker="o", ms=2.2,
+                      ls="none")],
+              ["Centroid match", "Slice registration"],
+              loc="upper right", ncols=1)
+    print(f"    ed5 d: centroid max {np.nanmax(g_cen):.3f}, "
+          f"{int(np.nansum(g_cen > 0.05))} stations above 0.05; final max "
+          f"{np.nanmax(g_final):.3f}; y 0 to {top:.1f}")
     ax.set_ylabel("Returns above\nsurface (fraction)")
     ax.set_xlabel("Distance along tube $s$ (m)")
 
@@ -797,11 +894,17 @@ def rim_thickness(ax, recs):
     ax.plot(xi, [_g(r, "tau_rim_tube") for r in recs], "s", ms=3.0, color=MPL_CYCLE[2],
             label="Lidar, onboard map", zorder=4)
     ax.plot(xi, [_g(r, "tau_flank_mean") for r in recs], "D", ms=3.0, color=MPL_CYCLE[3],
-            label="Pipeline $\\tau$, flanking stations", zorder=4)
+            label="Overburden $\\tau$, adjacent stations", zorder=4)
     ax.set_xticks(xi); ax.set_xticklabels([RIM_LABEL[r["point"]] for r in recs],
                                           rotation=30, ha="right")
     ax.set_ylabel("Roof thickness\nat the rim (m)")
-    ax.set_ylim(0, 9.0)
+    # y range from the data (reviewer, 2026-12-02): 0 to 4 m when every
+    # plotted value fits, the terrace bars included, otherwise the next 0.5 m
+    vmax = float(np.nanmax(np.r_[tape, tape2, [_g(r, k) for r in recs for k in (
+        "tau_rim_flf", "tau_rim_slf", "tau_rim_tube", "tau_flank_mean")]]))
+    top = 4.0 if vmax <= 4.0 else 0.5 * (np.floor(vmax / 0.5) + 1)
+    ax.set_ylim(0, top)
+    print(f"    ed5 f: data max {vmax:.2f} m, y 0 to {top:.1f} m")
     # legend above the axes, outside the data area entirely, as in Fig. 4's
     # along-tube panels, rather than inside at a corner where it can cover
     # the shortest bars once the panel itself is short
@@ -826,7 +929,11 @@ def rim_floor(ax, recs):
     ax.set_xticks(xi); ax.set_xticklabels([RIM_LABEL[r["point"]] for r in recs],
                                           rotation=30, ha="right")
     ax.set_ylabel("Rim-to-floor\nheight (m)")
-    ax.set_ylim(0, 22.0)
+    vmax = float(np.nanmax(np.r_[tf, [_g(r, k) for r in recs for k in
+                                      ("floor_depth_flf", "floor_depth_slf")]]))
+    top = 12.0 if vmax <= 12.0 else 0.5 * (np.floor(vmax / 0.5) + 1)
+    ax.set_ylim(0, top)
+    print(f"    ed5 g: data max {vmax:.2f} m, y 0 to {top:.1f} m")
     ax.legend(loc="lower left", bbox_to_anchor=(-0.02, 1.0), ncols=3,
               fontsize=5.5, columnspacing=0.8, handletextpad=0.3,
               handlelength=1.2, borderaxespad=0.0)
@@ -888,80 +995,82 @@ def ed5_registration_consistency():
     recs, _ = load_rim_groundtruth()
     T = np.array(json.load(open(OUT_LEGACY / "transform_ed_slice.json"))["matrix"])
 
-    # Every panel is placed at an explicit mm box in a fixed four-row
-    # budget (not a constrained-layout gridspec, which was letting a and e
-    # letterbox and was not leaving enough room between rows for an
-    # x-axis label plus a letter plus clear space): row 1 is a alone, row
-    # 2 is b alone, row 3 is c, d, e side by side, row 4 is f, g side by
-    # side with their legends in a reserved strip above the axes, outside
-    # the data area. Reading order stays a to g, top to bottom, then left
-    # to right within a row.
-    w_a, h_a = 70.0, 30.4       # true aspect of reg_constellation's own xlim/ylim
-    h_b = 20.0
-    w_c, w_d, w_e = 50.0, 42.0, 50.0
-    h_cde = 24.0
-    h_e_true = w_e * 70.6 / 270.3   # true aspect of cons_classification's margins
+    # Layout (v13.5), explicit mm boxes on the outer column 2 to 178 mm
+    # (figure_outer_grid): row 1 a (constellation) and b (floor offsets) on
+    # half the column each, same height; row 2 c (two registration solutions)
+    # full width; row 3 d and e on half each, same height; row 4 f and g on
+    # half each, same height, each with a 7 mm strip above its axes for its
+    # legend. The equal-aspect panels a and e fill their boxes: their y range
+    # is set from the box aspect after the horizontal fit, not letterboxed.
+    # Reading order stays a to g, top to bottom, left to right.
+    import figure_outer_grid as fog
+    L_OUT, R_OUT, GAP = 2.0, 178.0, 4.0
+    half = (R_OUT - L_OUT - GAP) / 2.0
+    box_l, box_r = (L_OUT, L_OUT + half), (R_OUT - half, R_OUT)
+    top_margin, gap, gap_de_fg, bottom_margin = 3.0, 12.0, 14.0, 10.0
+    h1, h_c, h3 = 34.0, 20.0, 24.0
+    gap_c_d = 17.0                       # c's label and letter, then d's own top strip
     h_fg_legend, h_fg_axes = 7.0, 28.0   # row 4: legend strip, then the axes
-    # every gap below a row has to clear that row's x-axis label(s) and the
-    # letter(s) below it, plus 2 mm clear; 12 mm is the margin already
-    # proven safe for that combination elsewhere in this pass. Row 3 to row
-    # 4 is wider still (14 mm) plus its own 7 mm legend strip, because row
-    # 3's three columns and row 4's two do not line up, so d's letter and
-    # f's legend-above share the same horizontal band and need more pure
-    # vertical separation than a same-width handoff does.
-    top_margin, gap, gap_cde_fg, bottom_margin = 4.0, 12.0, 14.0, 10.0
 
     fig = new_fig(170.0)
-    y_a = top_margin
-    ax_a = ax_mm(fig, (W_MM - w_a) / 2, y_a, w_a, h_a)
+    y1 = top_margin
+    ax_a = ax_mm(fig, box_l[0] + 12, y1, half - 14, h1)
     reg_constellation(ax_a, rep, T)
     ax_a.legend(loc="upper left", fontsize=5.0, ncols=1, handletextpad=0.3,
                borderaxespad=0.15, labelspacing=0.2)
-
-    y_b = y_a + h_a + gap
-    # x = 16, not 12: b's two-line rotated y-axis label ("Elevation" /
-    # "(m a.s.l., ISH2004)") plus its tick labels overhang the nominal box
-    # enough, at x = 12, to push letter b off the left edge of the page
-    ax_b = ax_mm(fig, 16.0, y_b, 160.0, h_b)
-    reg_ceiling_two_solutions(ax_b)
-
-    # e's own y-axis label overhangs its nominal box to the left, and e is
-    # shorter than c and d (its true aspect at this width), so its letter
-    # sits beside d rather than below it; the c-d and d-e gaps are wider
-    # than c's and d's own 4 mm internal spacing to keep that overhang (and
-    # e's letter) clear of d's box, checked by assert_letters_clear below
-    # c's own y-axis tick labels and "Points" label overhang its nominal
-    # box to the left; x_c = 12 (not 4) leaves room for that, so the "c"
-    # letter itself does not run off the left edge of the page
-    col_gap = 10.0
-    x_c = 12.0
-    y_cde = y_b + h_b + gap
-    ax_c = ax_mm(fig, x_c, y_cde, w_c, h_cde)
-    reg_floor_hist(ax_c, val)
-    x_d = x_c + w_c + col_gap
-    ax_d = ax_mm(fig, x_d, y_cde, w_d, h_cde)
+    ax_b = ax_mm(fig, box_r[0] + 12, y1, half - 14, h1)
+    reg_floor_hist(ax_b, val)
+    y2 = y1 + h1 + gap
+    ax_c = ax_mm(fig, 16.0, y2, 160.0, h_c)
+    reg_ceiling_two_solutions(ax_c)
+    y3 = y2 + h_c + gap_c_d
+    ax_d = ax_mm(fig, box_l[0] + 12, y3, half - 14, h3)
     cons_column_stat(ax_d, s, ghost, klass)
-    x_e = x_d + w_d + col_gap
-    ax_e = ax_mm(fig, x_e, y_cde, w_e, h_e_true)
+    ax_e = ax_mm(fig, box_r[0] + 12, y3, half - 14, h3)
     cons_classification(ax_e, s, x, y, klass)
-
-    y_fg = y_cde + h_cde + gap_cde_fg
-    ax_f = ax_mm(fig, 14.0, y_fg + h_fg_legend, 74.0, h_fg_axes)
+    y4 = y3 + h3 + gap_de_fg
+    ax_f = ax_mm(fig, box_l[0] + 14, y4 + h_fg_legend, half - 16, h_fg_axes)
     rim_thickness(ax_f, recs)
-    ax_g = ax_mm(fig, 96.0, y_fg + h_fg_legend, 80.0, h_fg_axes)
+    ax_g = ax_mm(fig, box_r[0] + 12, y4 + h_fg_legend, half - 14, h_fg_axes)
     rim_floor(ax_g, recs)
-
-    for a in (ax_b, ax_d):
-        a.set_xlim(-5, 310)
-    total = y_fg + h_fg_legend + h_fg_axes + bottom_margin
-    print(f"  ed5 a: constellation {w_a:.0f} x {h_a:.1f} mm; "
-          f"e: classification {w_e:.0f} x {h_e_true:.1f} mm; content to {total:.1f} mm")
+    for a_ in (ax_c, ax_d):
+        a_.set_xlim(-5, 310)
+    total = y4 + h_fg_legend + h_fg_axes + bottom_margin
     if total > 170.0:
         raise ValueError(f"ed5 content reaches {total:.1f} mm (> 170)")
+    for lab in fig.axes:                       # capitalise labels like the other figures
+        for get, set_ in ((lab.get_xlabel, lab.set_xlabel), (lab.get_ylabel, lab.set_ylabel)):
+            tx = get()
+            if tx and tx[0].islower():
+                set_(tx[0].upper() + tx[1:])
     freeze_layout(fig)
+    for ax_, box in ((ax_a, box_l), (ax_b, box_r), (ax_c, (L_OUT, R_OUT)),
+                     (ax_d, box_l), (ax_e, box_r), (ax_f, box_l), (ax_g, box_r)):
+        if ax_ in (ax_a, ax_e):
+            ax_.set_aspect("auto")
+        fog.fit_outer(fig, ax_, *box)
+    # equal-aspect panels: y range from the fitted box aspect, centred on the
+    # data, so the box is filled to its full width
+    for ax_ in (ax_a, ax_e):
+        pos = ax_.get_position()
+        Wf, Hf = fig.get_size_inches() / MM
+        wmm, hmm = pos.width * Wf, pos.height * Hf
+        x0, x1 = ax_.get_xlim()
+        y0, y1_ = ax_.get_ylim()
+        need = (x1 - x0) * hmm / wmm
+        if need < (y1_ - y0) - 1e-9:
+            raise ValueError(f"box too short for the data: {need:.1f} < {y1_ - y0:.1f} data units")
+        yc = 0.5 * (y0 + y1_)
+        ax_.set_ylim(yc - need / 2, yc + need / 2)
+        fog.fit_outer(fig, ax_, *(box_l if ax_ is ax_a else box_r))
+    fog.assert_outer(fig, [("a", ax_a, *box_l), ("b", ax_b, *box_r),
+                           ("c", ax_c, L_OUT, R_OUT), ("d", ax_d, *box_l),
+                           ("e", ax_e, *box_r), ("f", ax_f, *box_l),
+                           ("g", ax_g, *box_r)], label="ed4 ")
+    print(f"  ed5: rows {h1:.0f}, {h_c:.0f}, {h3:.0f}, {h_fg_axes:.0f} mm; content to {total:.1f} mm")
     place_letters(fig, [(ax_a, "a", "Skylight constellation"),
-                        (ax_b, "b", "Two registration solutions"),
-                        (ax_c, "c", "Floor offset at S3"),
+                        (ax_b, "b", "Floor offset at S3"),
+                        (ax_c, "c", "Two registration solutions"),
                         (ax_d, "d", "Column consistency statistic"),
                         (ax_e, "e", "Station classification"),
                         (ax_f, "f", "Rim roof thickness"),
@@ -1001,6 +1110,19 @@ def ed6_centreline_morphometry():
                       xytext=_tick_offset(tick, s.max(), 7),
                       textcoords="offset points",
                       ha=_tick_ha(tick, s.max()))
+    # station key carried over from the old ED 6a: Entrance at s = 0 and the
+    # three skylight reaches S1 to S3 (nearest centreline station to each
+    # surface opening in aerial_holes.json)
+    holes = json.loads((OUT / "aerial_holes.json").read_text())["holes"][:3]
+    rs_ = _roof_state()          # v9 roof table: the frame of aerial_holes.json
+    for k_, h_ in enumerate(holes):
+        i_ = int(np.argmin(np.hypot(rs_["x"] - h_["centroid"][0], rs_["y"] - h_["centroid"][1])))
+        j_ = int(np.argmin(np.abs(s - rs_["s"][i_])))
+        ax_a.annotate(f"S{k_ + 1}", (cu[j_], cv[j_]), xytext=(0, -9),
+                      textcoords="offset points", fontsize=6.5, fontweight="bold",
+                      color=MPL["orange"], ha="center")
+    ax_a.annotate("Entrance", (cu[0], cv[0]), xytext=(2, -5), textcoords="offset points",
+                  fontsize=6, ha="left", va="top", color="0.3")
     ax_a.set_aspect("equal")
     ax_a.set_xlim(cu.min() - 25, cu.max() + 25)
     ax_a.set_ylim(cv.min() - 12, cv.max() + 12)
@@ -1015,6 +1137,7 @@ def ed6_centreline_morphometry():
     ax_b.set_ylabel(ELEV.replace(" (", "\n("))
 
     # (c-h) cross-section gallery from the 10 cm map
+    SEC_C = "0.1"       # section-plane marks in a and b: near-black, thin
     cloud = edf.load_xyz(edf.SECT_PCD)
     tree = cKDTree(cloud)
     stations = [25, 75, 125, 175, 225, 275]
@@ -1032,6 +1155,30 @@ def ed6_centreline_morphometry():
         if vvec[2] < 0:
             vvec = -vvec
         secs.append((j, sec @ uvec, sec @ vvec))
+        # the plane of this section in panels a and b (reviewer, 2026-12-02):
+        # in plan, the trace of the plane, perpendicular to the centreline
+        # tangent, 2 m longer at each end than the section's own extent; in
+        # the side view, a vertical line at the station's along-axis position
+        # over the section's height, 2 m longer at each end
+        let = "cdefgh"[len(secs) - 1]
+        u_lo, u_hi = np.percentile(sec @ uvec, [0.5, 99.5]) + np.array([-2.0, 2.0])
+        ends = stn[None, :] + np.outer([u_lo, u_hi], uvec)
+        eu, ev = to_uv(ends)
+        ax_a.plot(eu, ev, color=SEC_C, lw=0.7, zorder=5, solid_capstyle="butt",
+                  label="Section planes c to h" if len(secs) == 1 else None)
+        k_top = int(np.argmax(ev))
+        ax_a.annotate(let, (eu[k_top], ev[k_top]), xytext=(0, 1.5),
+                      textcoords="offset points", ha="center", va="bottom",
+                      fontsize=6.5, fontweight="bold", color=SEC_C, zorder=6)
+        z_lo, z_hi = stn[2] + np.percentile(sec[:, 2], [0.5, 99.5]) + np.array([-2.0, 2.0])
+        ax_b.plot([cu[j], cu[j]], [z_lo, z_hi], color=SEC_C, lw=0.7, zorder=5,
+                  solid_capstyle="butt")
+        ax_b.annotate(let, (cu[j], z_hi), xytext=(0, 1.5), textcoords="offset points",
+                      ha="center", va="bottom", fontsize=6.5, fontweight="bold",
+                      color=SEC_C, zorder=6)
+        print(f"    ed6 section {let}: s = {s[j]:.0f} m, plan trace "
+              f"{u_hi - u_lo:.1f} m, side line {z_hi - z_lo:.1f} m")
+    ax_a.legend(loc="upper left")
     # one common frame for the six sections so their sizes compare directly
     hw = max(np.percentile(np.abs(u), 99.5) for _, u, _ in secs) + 1.0
     vlo = min(np.percentile(v, 0.5) for _, _, v in secs) - 1.0
@@ -1175,6 +1322,43 @@ def ed7_dem_validation():
     ax_c.legend(ncols=2, loc="upper left")
     layout(fig, wspace=0.04)
     freeze_layout(fig)
+    # outer-column alignment (figure_outer_grid): a and its colour bar in the
+    # left half, b in the right half, c across; a keeps its equal aspect
+    import figure_outer_grid as fog
+    L_OUT, R_OUT, GAP = 2.0, 178.0, 4.0
+    half = (R_OUT - L_OUT - GAP) / 2.0
+    asp_a = (ax_a.get_ylim()[1] - ax_a.get_ylim()[0]) / (ax_a.get_xlim()[1] - ax_a.get_xlim()[0])
+    ax_a.set_anchor("C")
+    fog.fit_outer(fig, [ax_a, cb.ax], L_OUT, L_OUT + half, aspect_hw=asp_a)
+    fog.fit_outer(fig, ax_b, R_OUT - half, R_OUT)
+    fog.fit_outer(fig, ax_c, L_OUT, R_OUT)
+    # a is now taller: rebuild the vertical budget in mm from the top (3 mm
+    # margin, a, 14 mm for its label and letter, c at 44 mm, 12 mm below)
+    H_old = fig.get_size_inches()[1] / MM
+    pa = ax_a.get_position()
+    h_a_mm = pa.height * H_old
+    h_c_mm, top_mm, gap_mm, bot_mm = 44.0, 3.0, 14.0, 12.0
+    H_new = top_mm + h_a_mm + gap_mm + h_c_mm + bot_mm
+    assert H_new <= 170.0, H_new
+    # the top of the a/b/colour-bar block stays 3 mm below the top edge
+    y_blk_top = top_mm + 0.0
+    old_a_top = 1 - pa.y1
+    dy_mm = (old_a_top * H_old) - y_blk_top        # shift of the block upward
+    fig.set_size_inches(W_MM * MM, H_new * MM)
+    for axx in (ax_a, ax_b):          # the colour bar is an inset of ax_a and follows it
+        q = axx.get_position()
+        y1_mm_from_top = (1 - q.y1) * H_old - dy_mm
+        axx.set_position([q.x0, 1 - (y1_mm_from_top + q.height * H_old) / H_new,
+                          q.width, q.height * H_old / H_new])
+    q = ax_c.get_position()
+    ax_c.set_position([q.x0, bot_mm / H_new, q.width, h_c_mm / H_new])
+    asp_a = (ax_a.get_ylim()[1] - ax_a.get_ylim()[0]) / (ax_a.get_xlim()[1] - ax_a.get_xlim()[0])
+    fog.fit_outer(fig, [ax_a, cb.ax], L_OUT, L_OUT + half, aspect_hw=asp_a)
+    fog.fit_outer(fig, ax_b, R_OUT - half, R_OUT)
+    fog.fit_outer(fig, ax_c, L_OUT, R_OUT)
+    fog.assert_outer(fig, [("a", [ax_a, cb.ax], L_OUT, L_OUT + half),
+                           ("b", ax_b, R_OUT - half, R_OUT),
+                           ("c", ax_c, L_OUT, R_OUT)], label="ed7 ")
     place_letters(fig, [([ax_a, cb.ax], "a", "DEM difference map"),
                         (ax_b, "b", "Difference distribution"),
                         (ax_c, "c", "Overburden under degraded DEM")])
@@ -1184,7 +1368,7 @@ def ed7_dem_validation():
 # ----------------------------------------------------------------------
 # ED 8: the 1970 survey and the road crossing
 # ----------------------------------------------------------------------
-def ed8_survey1970():
+def ed8_survey1970(stem: str = "ed8_survey1970"):
     from matplotlib.colors import LinearSegmentedColormap
     sv = json.load(open(OUT / "survey1970.json"))
     rc = json.load(open(OUT / "road_crossing.json"))
@@ -1208,7 +1392,7 @@ def ed8_survey1970():
             "C_SMCC_1970": MPL_CYCLE[6]}
     labels = {"A_Munger_1954": "Munger 1954",
               "B_Cambridgeshire_1969": "Cambridgeshire 1969",
-              "C_SMCC_1970": "SMCC 1970 (Fig. 4C)"}
+              "C_SMCC_1970": "SMCC 1970 (Ellis fig. 4C)"}
     # line styles carry the distinction where the colours collapse under a
     # deuteranopia simulation (pink/green and orange/vermillion pairs)
     lss = {"A_Munger_1954": (0, (3, 1, 1, 1)),
@@ -1216,10 +1400,17 @@ def ed8_survey1970():
     GREEN = MPL["green"]
 
     fig = new_fig(170.0)
-    gs = fig.add_gridspec(3, 3, height_ratios=[1.0, 1.0, 1.7],
-                          width_ratios=[1.15, 1.15, 1])
+    # Explicit outer grid, in mm of the figure: one outer column L..R; the
+    # top block has three columns of equal OUTER width (tick labels and axis
+    # labels included) with 4 mm gaps, panel e spans the same L..R. a and b
+    # are equal-aspect, so their height follows from the fitted width.
+    L_OUT, R_OUT, GAP = 2.0, 178.0, 4.0
+    wcol = (R_OUT - L_OUT - 2 * GAP) / 3.0
+    grid_cols = [(L_OUT + i * (wcol + GAP), L_OUT + i * (wcol + GAP) + wcol) for i in range(3)]
+    top = 3.0
+    asp = (ylim[1] - ylim[0]) / (xlim[1] - xlim[0])
     # (a) Fig. 3 plan warped onto the shell + centreline
-    ax_a = fig.add_subplot(gs[0:2, 0])
+    ax_a = ax_mm(fig, grid_cols[0][0] + 12, top, wcol - 14, (wcol - 14) * asp)
     ax_a.scatter(shell[:, 0], shell[:, 1], s=0.2, color=C["shell"], lw=0,
                  rasterized=True)
     plan = np.full_like(fig3, 255)
@@ -1229,7 +1420,7 @@ def ed8_survey1970():
                 interpolation="bilinear", zorder=2)
     P3 = G["fig3_medial_local"]
     ax_a.plot(P3[:, 0], P3[:, 1], color=GREEN, lw=0.7, ls=":", zorder=3,
-              label="Fig. 3 medial (digitised)")
+              label="Ellis fig. 3 medial (digitised)")
     ax_a.plot(road[:, 0], road[:, 1], color="0.25", lw=0.9, ls="--",
               label="Road (Route 39)")
     ax_a.plot(Cl[:, 0], Cl[:, 1], color=MPL["blue"], lw=1.1, label="Lidar centreline")
@@ -1241,7 +1432,7 @@ def ed8_survey1970():
                 edgecolor="none", borderpad=0.3)
 
     # (b) the three Fig. 4 plans + map-sheet medial
-    ax_b = fig.add_subplot(gs[0:2, 1])
+    ax_b = ax_mm(fig, grid_cols[1][0] + 2, top, wcol - 4, (wcol - 4) * asp)
     ax_b.scatter(shell[:, 0], shell[:, 1], s=0.2, color=C["shell"], lw=0,
                  rasterized=True)
     ax_b.plot(road[:, 0], road[:, 1], color="0.25", lw=0.9, ls="--")
@@ -1263,7 +1454,7 @@ def ed8_survey1970():
                 edgecolor="none", borderpad=0.3)
 
     # (c) offset vs distance
-    ax_c = fig.add_subplot(gs[0, 2])
+    ax_c = ax_mm(fig, grid_cols[2][0] + 12, top, wcol - 14, 20.0)      # refitted below
     ss, o, e = G["offsets_s"], G["offsets_m"], G["offsets_env"]
     ax_c.fill_between(ss, 0, np.maximum(e, 0), color="0.85",
                       label="Ellis 1970 stated 2% of distance")
@@ -1289,7 +1480,7 @@ def ed8_survey1970():
                 framealpha=0.95, edgecolor="none", borderpad=0.3)
 
     # (d) width comparison
-    ax_d = fig.add_subplot(gs[1, 2])
+    ax_d = ax_mm(fig, grid_cols[2][0] + 12, top + 30.0, wcol - 14, 20.0)  # refitted below
     rows = list(csv.DictReader(open(OUT / "survey1970_widths.csv")))
     ws = np.array([float(r["s"]) for r in rows])
     wl = np.array([float(r["width_lidar_m"]) for r in rows])
@@ -1308,7 +1499,7 @@ def ed8_survey1970():
     ax_d.legend(loc="upper left", fontsize=5.5)
 
     # (e) road-crossing long section
-    ax = fig.add_subplot(gs[2, :])
+    ax = ax_mm(fig, L_OUT + 14, top + 90.0, R_OUT - L_OUT - 16, 40.0)   # refitted below
     cells = rc["cells"]
     sa = np.array([c["s"] for c in cells])
     rrows = list(csv.DictReader(open(OUT / "roof_thickness.csv")))
@@ -1322,6 +1513,18 @@ def ed8_survey1970():
             ls=":", label="Surface DEM (6 cm GeoTIFF)")
     mc = rs >= 250
     ax.plot(rs[mc], rce[mc], color=MPL["blue"], lw=1.1, label="Ceiling, surveyed stations")
+    # floor of the surveyed stations (reviewer, 2026-12-02: both halves show
+    # the same quantities): z_floor of morphometry.csv, the 1st percentile of
+    # each station's section, which is the floor of the long section in
+    # Fig. 3b (make_merged_showcase_figure.panel_c) and the same statistic as
+    # the floor_p1 of the cells beyond the survey end
+    mrows = list(csv.DictReader(open(OUT / "morphometry.csv")))
+    mfs = np.array([float(r["s"]) for r in mrows])
+    mfz = np.array([float(r["z_floor"]) if r["z_floor"] else np.nan for r in mrows])
+    mf = (mfs >= 250) & (mfs <= rc["survey_end_s"])
+    ax.plot(mfs[mf], mfz[mf], color=MPL["blue"], lw=0.6)
+    print(f"    {stem} e: surveyed floor {np.nanmin(mfz[mf]):.2f} to "
+          f"{np.nanmax(mfz[mf]):.2f} m, {int(mf.sum())} stations")
     mcol = {"flf": MPL["blue"], "tube": MPL_CYCLE[4], "slf": MPL_CYCLE[5]}
     mlab = {"flf": "FAST-LIO", "tube": "DLIO", "slf": "second flight"}
     mmk = {"flf": "o", "tube": "s", "slf": "^"}
@@ -1346,27 +1549,258 @@ def ed8_survey1970():
     xr = (250, sa.max() + 5)
     ax.axhspan(crest_z - 12.0, crest_z - 5.5, xmin=(r0 - xr[0]) / (xr[1] - xr[0]),
                xmax=(r1 - xr[0]) / (xr[1] - xr[0]), color=MPL["orange"],
-               alpha=0.18, lw=0, label="1970: roof 5.5-12 m under road")
+               alpha=0.18, lw=0,
+               label="1970 estimate of roof depth below the road\n"
+                     "(made about 90 m farther on)")
     ax.axvline(rc["survey_end_s"], color="k", lw=0.5, ls=":")
     ax.set_xlim(*xr)
-    ax.set_ylim(155.0, 184)
-    ax.text(rc["survey_end_s"] - 0.8, 183.6, "survey end", fontsize=6,
+    y_top = 186.0
+    ax.set_ylim(np.floor(np.nanmin(mfz[mf])) - 1.0, y_top)
+    ax.text(rc["survey_end_s"] - 0.8, y_top - 0.4, "survey end", fontsize=6,
             va="top", ha="right")
+    # the two halves named (reviewer, 2026-12-02), each centred on its half
+    ax.text(0.5 * (xr[0] + rc["survey_end_s"]), y_top - 0.4, "surveyed",
+            fontsize=6, va="top", ha="center")
+    ax.text(0.5 * (rc["survey_end_s"] + xr[1]), y_top - 0.4,
+            "reconstructed from returns beyond the survey", fontsize=6,
+            va="top", ha="center")
     ax.set_xlabel("Distance along the tube axis (m; beyond 301 m the "
                   "return-following axis)")
     ax.set_ylabel(ELEV)
-    ax.legend(fontsize=5.5, loc="lower left", ncol=3, columnspacing=0.8,
-              handlelength=1.4, handletextpad=0.5)
+    # key in the roof, between the surveyed ceiling and the surface: the
+    # lower left now carries the surveyed floor
+    hh, ll = ax.get_legend_handles_labels()
+    i_ceil = ll.index("Ceiling, surveyed stations")
+    hh.insert(i_ceil + 1, Line2D([], [], color=MPL["blue"], lw=0.6, marker=".", ms=3))
+    ll.insert(i_ceil + 1, "Floor")
+    ax.legend(hh, ll, fontsize=5.5, loc="center left", bbox_to_anchor=(0.0, 0.62),
+              ncol=3, columnspacing=0.8, handlelength=1.4, handletextpad=0.5)
     ax_e = ax
-
-    layout(fig, h_pad=4.0, wspace=0.04)
-    freeze_layout(fig)
+    import figure_outer_grid as fog
+    # horizontal fit first (a and b keep the data aspect), then the vertical
+    # budget from a's fitted height: c and d share the block's height with
+    # 12 mm between them for c's label and letter; e sits 12 mm below a
+    for axx, box, aspect in ((ax_a, grid_cols[0], asp), (ax_b, grid_cols[1], asp),
+                             (ax_c, grid_cols[2], None), (ax_d, grid_cols[2], None),
+                             (ax_e, (L_OUT, R_OUT), None)):
+        fog.fit_outer(fig, axx, *box, aspect_hw=aspect)
+    H = fig.get_size_inches()[1] / MM
+    pa = ax_a.get_position()
+    # b has no y tick labels, so its fitted axes are wider (and, at the same
+    # data aspect, taller) than a's: the block height is the taller of the two
+    h_a = max(pa.height, ax_b.get_position().height) * H
+    gap_lbl = 12.0
+    h_cd = (h_a - gap_lbl) / 2.0
+    for axx, y_top_ in ((ax_c, top), (ax_d, top + h_cd + gap_lbl)):
+        q = axx.get_position()
+        axx.set_position([q.x0, 1 - (y_top_ + h_cd) / H, q.width, h_cd / H])
+    y_e = top + h_a + gap_lbl
+    h_e = 170.0 - 12.0 - y_e
+    q = ax_e.get_position()
+    ax_e.set_position([q.x0, 12.0 / H, q.width, h_e / H])
+    for axx, box in ((ax_c, grid_cols[2]), (ax_d, grid_cols[2]), (ax_e, (L_OUT, R_OUT))):
+        fog.fit_outer(fig, axx, *box)
+    fog.assert_outer(fig, [("a", ax_a, *grid_cols[0]), ("b", ax_b, *grid_cols[1]),
+                           ("c", ax_c, *grid_cols[2]), ("d", ax_d, *grid_cols[2]),
+                           ("e", ax_e, L_OUT, R_OUT)], label=f"{stem} ")
     place_letters(fig, [(ax_a, "a", "1970 plan overlay"),
                         (ax_b, "b", "Older surveys compared"),
                         (ax_c, "c", "Offset along the tube"),
                         (ax_d, "d", "Width comparison"),
                         (ax_e, "e", "Road crossing section")])
-    save(fig, "ed8_survey1970")
+    save(fig, stem)
+
+
+# ----------------------------------------------------------------------
+# ED 6 (file stem ed9_): centreline plan, cross-section geometry, overburden
+# ----------------------------------------------------------------------
+# ----------------------------------------------------------------------
+# Overburden panels shared by main-text Fig. 3c (profile) and Extended Data
+# Fig. 6c, d (distribution, span); one implementation each, imported by
+# make_nature_figures.py
+# ----------------------------------------------------------------------
+TAU_XLIM = (-0.8, 16.3)        # overburden axis shared by the distribution and span panels
+
+
+def _roof_state():
+    rows, s, x, y, tau, span, klass = load_roof()
+    sig = float(rows[0]["sigma_tau"])
+    assert abs(sig - PN["reg_sigma_tau_m"]) < 1e-6, (sig, PN["reg_sigma_tau_m"])
+    rev = json.loads((OUT / "review_stats.json").read_text())["envelope"]
+    return dict(s=s, x=x, y=y, tau=tau, span=span, klass=klass, sig=sig,
+                it=klass == "intact", sky=klass == "skylight",
+                excl=np.isin(klass, ["multipass", "inconsistent", "low_coverage", "no_dem"]),
+                bands=skylight_bands(s, klass), beta=rev["beta"], rho=rev["rho_mid"])
+
+
+def overburden_profile_panel(ax):
+    """Overburden along the tube for the intact stations (green dots) with the
+    +/-1.5 m systematic band, skylight reaches shaded and stations excluded
+    by the consistency screen marked below zero."""
+    d = _roof_state()
+    s, tau, it, excl, sig = d["s"], d["tau"], d["it"], d["excl"], d["sig"]
+    for lo, hi in d["bands"]:
+        ax.axvspan(lo, hi, ymax=0.84, color=MPL["orange"], alpha=0.15, lw=0)
+    tau_g = np.full(len(s), np.nan)
+    tau_g[it] = tau[it]
+    ax.fill_between(s, tau_g - sig, tau_g + sig, color=MPL["green"], alpha=0.18,
+                    lw=0, label=f"systematic band ±{sig:.1f} m")
+    ax.plot(s[it], tau[it], "o", ms=1.8, color=MPL["green"], label="intact roof")
+    if excl.any():
+        ax.plot(s[excl], np.full(excl.sum(), -0.8), "|", ms=5, color=C["flagged"],
+                label="excluded by the consistency screen")
+    ax.axhline(0, color="k", lw=0.5)
+    ax.set_xlim(0, float(s.max()))
+    ax.set_ylim(-1.6, 19.5)
+    ax.set_yticks([0, 5, 10, 15])
+    ax.set_ylabel("Overburden $\\tau$ (m)")
+    ax.set_xlabel("Distance along tube $s$ (m)")
+    ax.legend(loc="upper right", ncol=3, handletextpad=0.5, borderaxespad=0.2,
+              columnspacing=1.2, handlelength=1.5)
+    ax.spines["left"].set_position(("outward", 2))
+    print(f"  overburden profile: n intact {it.sum()}, excluded {excl.sum()}, "
+          f"skylight {d['sky'].sum()}, sigma band {sig:.2f} m, bands {d['bands']}")
+
+
+def overburden_distribution_panel(ax):
+    """Histogram of overburden over the intact stations with the shielding-mass
+    axis on top; returns the twin axes."""
+    d = _roof_state()
+    tau, it, rho = d["tau"], d["it"], d["rho"]
+    med = float(np.median(tau[it]))
+    ax.hist(tau[it], bins=16, color=MPL["green"], alpha=0.9)
+    ax.axvline(med, color="k", lw=0.8)
+    ax.set_xlim(*TAU_XLIM)
+    ax.set_xticks([0, 5, 10, 15])
+    ax.set_xlabel("Overburden $\\tau$ (m)")
+    ax.set_ylabel("Stations")
+    ax.spines["top"].set_visible(True)
+    ax2 = ax.twiny()
+    ax2.set_xlim(np.array(ax.get_xlim()) * rho / 10.0)     # m -> g cm^-2 at rho
+    ax2.set_xlabel("Shielding mass (g cm$^{-2}$)")
+    ax2.set_xticks([0, 1000, 2000, 3000])
+    ax2.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ax2.tick_params(labelsize=6)
+    ax2.spines["right"].set_visible(False)
+    print(f"  overburden distribution: median tau {med:.2f} m -> {med * rho / 10:.0f} "
+          f"g cm^-2 at rho {rho:.0f} (paper_numbers shielding.median {PN['shielding']['median']})")
+    return ax2
+
+
+def overburden_span_panel(ax):
+    """Overburden (x) against local span (y): intact stations as dots, skylight
+    collapses as triangles at tau = 0, and the clamped-strip curves
+    L = sqrt(sigma_t tau / (beta rho g)) for 0.5, 1 and 2.5 MPa."""
+    d = _roof_state()
+    tau, span, it, sky, beta, rho = d["tau"], d["span"], d["it"], d["sky"], d["beta"], d["rho"]
+    ax.scatter(tau[it], span[it], s=7, color=MPL["green"], lw=0, label="Intact roof")
+    ax.scatter(np.zeros(sky.sum()), span[sky], s=11, marker="^", color=MPL["orange"],
+               lw=0, clip_on=False, zorder=5, label="Skylight collapse")
+    taus = np.linspace(0.0, TAU_XLIM[1], 300)
+    ymax = 34.0
+    for st_mpa, ls, name in ((0.5, "--", "$\\sigma_t$ = 0.5 MPa"),
+                             (1.0, "-.", "1 MPa"), (2.5, ":", "2.5 MPa")):
+        L = np.sqrt(st_mpa * 1e6 * taus / (beta * rho * 9.81))
+        ax.plot(taus, L, "k", ls=ls, lw=0.7)
+        m_in = L <= ymax - 0.3
+        xe, ye = taus[m_in][-1], L[m_in][-1]
+        if ye >= ymax - 1.5:            # leaves through the top: label to its right
+            ax.annotate(name, (xe, ye), xytext=(3, -1), textcoords="offset points",
+                        fontsize=6, ha="left", va="top", color="0.2")
+        else:                           # ends at the right edge: label above its end
+            ax.annotate(name, (xe, ye), xytext=(0, 3), textcoords="offset points",
+                        fontsize=6, ha="right", va="bottom", color="0.2")
+    ax.set_xlim(*TAU_XLIM)
+    ax.set_xticks([0, 5, 10, 15])
+    ax.set_ylim(0, ymax)
+    ax.set_xlabel("Overburden $\\tau$ (m)")
+    ax.set_ylabel("Local span $L$ (m)")
+    ax.legend(loc="lower left", bbox_to_anchor=(-0.02, 1.0), ncols=2, handletextpad=0.3,
+              handlelength=1.0, borderaxespad=0.0, columnspacing=1.2)
+    print(f"  overburden span: median span intact {np.median(span[it]):.2f} m, skylight "
+          f"{np.median(span[sky]):.2f} m; L at tau = 6 m, 1 MPa = "
+          f"{np.sqrt(1e6 * 6.0 / (beta * rho * 9.81)):.2f} m")
+
+
+def ed9_geometry_profiles():
+    """Extended Data Fig. 6: a cross-section geometry (area, then width and
+    height, two strips sharing the along-tube axis, full width), b overburden
+    distribution with the shielding-mass axis, c overburden against local
+    span; b and c side by side beneath a on half the outer column each. The
+    centreline plan view (formerly a) duplicated Extended Data Fig. 5a, which
+    now carries its entrance and S1 to S3 labels. File stem ed9_ is ED Fig. 6."""
+    d = _roof_state()
+    s, klass, bands = d["s"], d["klass"], d["bands"]
+    mrows = list(csv.DictReader(open(OUT / "morphometry.csv")))
+    ok = [r for r in mrows if r["area"]]
+    ms_ = np.array([float(r["s"]) for r in ok])
+    A = np.array([float(r["area"]) for r in ok])
+    W = np.array([float(r["width"]) for r in ok])
+    Hh = np.array([float(r["height"]) for r in ok])
+    smax = float(s.max())
+
+    # Vertical budget (mm, from the top): margin; the two strips (the
+    # along-tube axis is on the lower one); 12 mm for its label and letter
+    # plus 9 mm for b's shielding axis; b and c to the remainder; 12 mm at
+    # the bottom for their labels and letters.
+    import figure_outer_grid as fog
+    L_OUT, R_OUT, GAP = 2.0, 178.0, 4.0
+    xl, wl = 18.0, 158.0              # first guess, refitted to the outer column
+    top, gap = 3.0, 12.0
+    h_b1, h_b2, b_gap = 36.0, 36.0, 2.0
+    H = 170.0
+    fig = new_fig(H)
+
+    def bands_on(ax, ymax=1.0):
+        for lo, hi in bands:
+            ax.axvspan(lo, hi, ymax=ymax, color=MPL["orange"], alpha=0.15, lw=0)
+
+    y_b1 = top
+    axb1 = ax_mm(fig, xl, y_b1, wl, h_b1)
+    bands_on(axb1)
+    axb1.plot(ms_, A, lw=0.8, color=C["tube"])
+    axb1.set_ylabel("Area (m$^2$)")
+    axb1.set_xlim(0, smax)
+    axb1.tick_params(labelbottom=False)
+    axb1.set_ylim(0, 1.1 * A.max())
+    axb1.set_yticks([0, 40, 80])
+    y_b2 = y_b1 + h_b1 + b_gap
+    axb2 = ax_mm(fig, xl, y_b2, wl, h_b2)
+    bands_on(axb2)
+    axb2.plot(ms_, W, lw=0.8, color=C["tube"], label="Width")
+    axb2.plot(ms_, Hh, lw=0.8, color=MPL["green"], label="Height")
+    axb2.set_ylabel("Extent (m)")
+    axb2.set_xlim(0, smax)
+    axb2.set_xlabel("Distance along tube $s$ (m)")
+    axb2.legend(loc="upper right", ncols=2, handletextpad=0.4, handlelength=1.3,
+                columnspacing=1.0, borderaxespad=0.2)
+    for ax in (axb1, axb2):
+        ax.spines["left"].set_position(("outward", 2))
+
+    y_cd = y_b2 + h_b2 + gap + 9.0
+    h_cd = H - 12.0 - y_cd
+    print(f"  ed9: strips {h_b1:.0f} + {h_b2:.0f} mm, b, c {h_cd:.1f} mm, figure 180 x {H:.0f} mm")
+    assert h_cd >= 38.0, h_cd
+    w_cd = (R_OUT - L_OUT - GAP) / 2.0
+    box_c, box_d = (L_OUT, L_OUT + w_cd), (R_OUT - w_cd, R_OUT)
+    axc = ax_mm(fig, box_c[0] + 12, y_cd, w_cd - 14, h_cd)
+    axd = ax_mm(fig, box_d[0] + 12, y_cd, w_cd - 14, h_cd)
+    ax2 = overburden_distribution_panel(axc)
+    overburden_span_panel(axd)
+    for ax in fig.axes:
+        for get, set_ in ((ax.get_xlabel, ax.set_xlabel), (ax.get_ylabel, ax.set_ylabel)):
+            lab = get()
+            if lab and lab[0].islower():
+                set_(lab[0].upper() + lab[1:])
+    fog.fit_outer(fig, [axb1, axb2], L_OUT, R_OUT)
+    fog.fit_outer(fig, [axc, ax2], *box_c)
+    fog.fit_outer(fig, axd, *box_d)
+    fog.assert_outer(fig, [("a", [axb1, axb2], L_OUT, R_OUT),
+                           ("b", [axc, ax2], *box_c), ("c", axd, *box_d)], label="ed9 ")
+    place_letters(fig, [([axb1, axb2], "a", "Cross-section geometry"),
+                        ([axc, ax2], "b", "Overburden distribution"),
+                        (axd, "c", "Overburden vs span")])
+    save(fig, "ed9_geometry_profiles")
 
 
 # ----------------------------------------------------------------------
@@ -1484,6 +1918,7 @@ ITEMS = {
     "ed6": ed6_centreline_morphometry,
     "ed7": ed7_dem_validation,
     "ed8": ed8_survey1970,
+    "ed9": ed9_geometry_profiles,
     "ed_table1": ed_table1_missions,
     "ed_table2": ed_table2_planner_params,
 }

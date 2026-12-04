@@ -85,7 +85,7 @@ def main() -> None:
              "Llewellin slice-registered frame by map-to-map GICP "
              "(transform_flf_ed_chain.json); onboard DLIO map processed "
              "identically as cross-check (analysis_out_ed, basis_comparison)."
-             if OUT.name.endswith(("_v6", "_v9")) else
+             if OUT.name.endswith(("_v6", "_v9", "_v14")) else
              "Tube map = DLIO first_long_flight in the Llewellin slice-based "
              "registration (transform_ed_slice.json); cross-checked against the "
              "FAST-LIO map chained into the same frame (ceilings agree to "

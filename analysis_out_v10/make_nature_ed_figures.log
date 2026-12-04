@@ -1,0 +1,29 @@
+Nature Extended Data items -> /home/aakapatel/Nature Journal Article Autonomous lava tube mapping/lavatube_maps_data_analysis/analysis_out_v10/figures_nature
+[ed1]
+    skylights.png: 147.0 x 52.0 mm, 301 dpi
+    lava_tube_merged.png: 180.0 x 67.5 mm, 600 dpi
+    fpv_combo.png: 130.0 x 36.2 mm, 301 dpi
+  ed1_site_photos: 180 x 170 mm -> ed1_site_photos.pdf, ed1_site_photos.png
+[ed2]
+    shafterx2.png: 70.0 x 46.7 mm, 600 dpi
+    stage_bt.png: 105.0 x 77.0 mm, 600 dpi
+  ed2_platform_architecture: 180 x 149 mm -> ed2_platform_architecture.pdf, ed2_platform_architecture.png
+[ed3]
+    vertices_information_gain_instance.png: 180.0 x 94.9 mm, 600 dpi
+    inaccessible_frontier_instance.png: 52.6 x 56.4 mm, 600 dpi
+    global_graph_views.png: 123.4 x 56.4 mm, 600 dpi
+  ed3_planner_behaviour: 180 x 161 mm -> ed3_planner_behaviour.pdf, ed3_planner_behaviour.png
+[ed4]
+  ed4_deployments: 180 x 60 mm -> ed4_deployments.pdf, ed4_deployments.png
+[ed5]
+  ed5_registration_consistency: 180 x 168 mm -> ed5_registration_consistency.pdf, ed5_registration_consistency.png
+[ed6]
+  ed6_centreline_morphometry: 180 x 170 mm -> ed6_centreline_morphometry.pdf, ed6_centreline_morphometry.png
+[ed7]
+  ed7_dem_validation: 180 x 150 mm -> ed7_dem_validation.pdf, ed7_dem_validation.png
+[ed8]
+  ed8_survey1970: 180 x 170 mm -> ed8_survey1970.pdf, ed8_survey1970.png
+[ed_table1]
+  ed_table1_missions: 180 x 41 mm -> ed_table1_missions.pdf, ed_table1_missions.png
+[ed_table2]
+  ed_table2_planner_params: 180 x 69 mm -> ed_table2_planner_params.pdf, ed_table2_planner_params.png

@@ -8,3 +8,13 @@ analysis_out_ed/dem_grid_*.npz
 analysis_out_v6/dem_grid_*.npz
 analysis_out_v9/dem_grid_*.npz
 analysis_out_v9/skeleton_poly.npz
+analysis_out_v14/dem_grid_*.npz
+analysis_out_v14/skeleton_poly.npz
+# scans of the 1970 Shepton Mallet Caving Club report are the club's copyright
+analysis_out_v*/scans1970/
+analysis_out_v*/survey1970_georef.npz
+# figure QA renders and scratch
+analysis_out_v10/figure_qa_nature/
+analysis_out_v10/figure_qa_nature_ed/
+analysis_out_v10/figures_nature_scratch/
+analysis_out_v9/figure_qa/

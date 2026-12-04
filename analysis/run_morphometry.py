@@ -70,6 +70,19 @@ R_MAX = 30.0          # max radius searched around the centreline (m)
 N_BINS = 72           # angular bins (5 degrees)
 MIN_COVERAGE = 0.5    # report area stats only where >=50% of bins are hit
 STATION = 1.0         # station spacing (m)
+# Main-passage rule for the extent statistics (width, height, eta), v14.
+# MORPHO_SPAN_GAP > 0 (metres) restricts them to the returns whose horizontal
+# offsets form the gap-free run that contains the centreline station: the
+# offsets are sorted and the run is cut wherever two neighbours are more than
+# this far apart, so returns of a side branch that the section plane crosses
+# beyond a stretch without returns no longer widen the span. 1.5 m is the gap
+# the innermost-cluster rule below already uses per angular bin. Unset or 0
+# reproduces the v9 run (extents over every return within R_MAX). The section
+# centre, the angular bins, the area, the coverage and the ceiling do not use
+# this mask and are identical with and without it.
+SPAN_GAP = float(os.environ.get("MORPHO_SPAN_GAP", "0"))
+if SPAN_GAP < 0:
+    raise ValueError(f"MORPHO_SPAN_GAP must be >= 0, got {SPAN_GAP}")
 
 
 def load_xyz(path: Path, keep: int | None = None) -> np.ndarray:
@@ -180,6 +193,30 @@ def smooth_resample(poly: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return pts, tang
 
 
+def main_passage_mask(su: np.ndarray, gap: float) -> np.ndarray:
+    """Returns of the section that belong to the main passage.
+
+    su are the horizontal in-plane offsets from the centreline station
+    (station at su = 0). They are sorted and cut into runs wherever two
+    neighbours are more than `gap` apart; the run that spans su = 0 is the
+    main passage. Raises if no run spans the station.
+    """
+    order = np.argsort(su)
+    o = su[order]
+    cut = np.where(np.diff(o) > gap)[0]
+    starts = np.r_[0, cut + 1]
+    ends = np.r_[cut + 1, len(o)]
+    hit = [k for k in range(len(starts))
+           if o[starts[k]] <= 0.0 <= o[ends[k] - 1]]
+    if len(hit) != 1:
+        raise RuntimeError(
+            f"main_passage_mask: {len(hit)} runs span the centreline station "
+            f"(gap {gap} m, {len(starts)} runs, offsets {o[0]:.2f}..{o[-1]:.2f} m)")
+    keep = np.zeros(len(su), bool)
+    keep[order[starts[hit[0]]:ends[hit[0]]]] = True
+    return keep
+
+
 def section_metrics(P: np.ndarray, station: np.ndarray, T: np.ndarray,
                     tree: cKDTree, cloud: np.ndarray) -> dict | None:
     """Angular-binned radial section in the plane normal to T at `station`."""
@@ -239,10 +276,18 @@ def section_metrics(P: np.ndarray, station: np.ndarray, T: np.ndarray,
     area = float(np.nansum(0.5 * rmed ** 2 * (2 * np.pi / N_BINS)))
     # Robust extents: 1st-99th percentiles reject stray returns (e.g. dust
     # points metres below the floor).
-    width = float(np.percentile(du, 99) - np.percentile(du, 1))
-    height = float(np.percentile(dv, 99) - np.percentile(dv, 1))
+    # With MORPHO_SPAN_GAP set they are taken over the main passage only
+    # (see main_passage_mask); the centre (cu, cv) stays the all-returns median.
+    if SPAN_GAP > 0:
+        keep = main_passage_mask(su, SPAN_GAP)
+        du_e, dv_e = du[keep], dv[keep]
+    else:
+        du_e, dv_e = du, dv
+    n_detached = int(len(du) - len(du_e))
+    width = float(np.percentile(du_e, 99) - np.percentile(du_e, 1))
+    height = float(np.percentile(dv_e, 99) - np.percentile(dv_e, 1))
     # Aspect ratio from the section's second moments.
-    M = np.cov(np.vstack([du, dv]))
+    M = np.cov(np.vstack([du_e, dv_e]))
     ev = np.linalg.eigvalsh(M)
     eta = float(np.sqrt(max(ev[1], 1e-9) / max(ev[0], 1e-9)))
     # Interior ceiling: top of the innermost layer over near-vertical bins
@@ -257,7 +302,7 @@ def section_metrics(P: np.ndarray, station: np.ndarray, T: np.ndarray,
     return dict(area=area, coverage=coverage, width=width, height=height,
                 eta=eta, d_eq=float(2 * np.sqrt(area / np.pi)),
                 z_floor=float(np.percentile(zpts, 1)), z_ceil=z_ceil,
-                n_pts=int(m.sum()))
+                n_pts=int(m.sum()), n_detached=n_detached)
 
 
 def main() -> None:
@@ -305,6 +350,15 @@ def main() -> None:
         for row in rows:
             w.writerow({k: (f"{row[k]:.4f}" if isinstance(row.get(k), float)
                             else row.get(k, "")) for k in keys})
+    if SPAN_GAP > 0:
+        # which stations the main-passage rule touched (diagnostic, v14 on)
+        with open(OUT / "span_main_passage.csv", "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["s", "span_gap_m", "n_pts", "n_detached"])
+            for row in rows:
+                if "n_pts" in row:
+                    w.writerow([f"{row['s']:.1f}", f"{SPAN_GAP:g}",
+                                row["n_pts"], row["n_detached"]])
     with open(OUT / "centreline.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["s", "x", "y", "z", "tx", "ty", "tz"])
@@ -340,6 +394,7 @@ def main() -> None:
         n_stations=len(stations),
         n_valid_sections=len(ok),
         min_coverage=MIN_COVERAGE,
+        **({"span_gap_m": SPAN_GAP} if SPAN_GAP > 0 else {}),
         area_m2=dict(min=round(float(areas.min()), 1),
                      max=round(float(areas.max()), 1),
                      median=round(float(np.median(areas)), 1),

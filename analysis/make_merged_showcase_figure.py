@@ -300,7 +300,7 @@ def panel_b(ax, background=None, sky_style="blue", panel_width_mm=None,
         print(f"  fig3 a overlay: {dpi:.0f} dpi at {panel_width_mm:.0f} mm "
               "panel width")
     ax.plot([], [], marker="s", ms=6, ls="none", mfc="#8fb4c9", mec="none",
-            label="mapped, excluded by screen")
+            label="mapped, excluded by geometric screening")
     ax.legend(loc="lower right", frameon=False, fontsize=6.5,
               handletextpad=0.4, borderaxespad=0.2)
 
@@ -366,7 +366,7 @@ def panel_c(ax, exaggeration=3.0):
     intact = rclass == "intact"
     zfloor = np.interp(rs, ms, mzfloor)
     # conduit void
-    ax.fill_between(rs, zfloor, rzceil, color=CONDUIT_C, lw=0, label="conduit void")
+    ax.fill_between(rs, zfloor, rzceil, color=CONDUIT_C, lw=0, label="cavity")
     # roof fill coloured by tau where intact, grey where excluded
     for i in range(len(rs) - 1):
         sseg = [rs[i], rs[i + 1]]
@@ -394,7 +394,7 @@ def panel_c(ax, exaggeration=3.0):
     fin = np.isfinite(rzdem)
     zref = lambda s0: float(np.interp(s0, rs[fin], rzdem[fin]))
     i178 = np.argmin(np.abs(rs - 178))
-    ax.text(178, 0.5 * (zfloor[i178] + rzceil[i178]), "conduit void",
+    ax.text(178, 0.5 * (zfloor[i178] + rzceil[i178]), "cavity",
             fontsize=7, color="0.3")
     i300 = np.argmin(np.abs(rs - 300))
     # right-aligned inside the axes (the v8.1 build clipped this label at the
@@ -404,7 +404,7 @@ def panel_c(ax, exaggeration=3.0):
                 (299, zref(248) + 7.0), ha="right",
                 fontsize=7, arrowprops=dict(arrowstyle="-", color="0.3", lw=0.6))
     i55 = np.argmin(np.abs(rs - 55))
-    ax.annotate("mapped, excluded by screen",
+    ax.annotate("mapped, excluded by\ngeometric screening",
                 (55, 0.5 * (rzceil[i55] + rzdem[i55])), (8, zref(8) + 10.5),
                 fontsize=6.5, color="0.35",
                 arrowprops=dict(arrowstyle="-", color="0.5", lw=0.6))

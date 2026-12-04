@@ -1,0 +1,24 @@
+{
+  "configById": {
+    "3D!tube": {
+      "cameraState": {"perspective": false, "distance": 330, "phi": 0, "thetaOffset": 0,
+        "targetOffset": [130, 0, 0], "target": [0, 0, 0], "targetOrientation": [0, 0, 0, 1],
+        "fovy": 45, "near": 0.5, "far": 5000},
+      "followMode": "follow-none",
+      "followTf": "world",
+      "scene": {"backgroundColor": "#ffffff", "enableStats": false,
+                "transforms": {"showLabel": false, "editable": false, "axisScale": 0, "lineWidth": 0}},
+      "transforms": {},
+      "topics": {
+        "/shafterx2/dlio/odom_node/pointcloud/deskewed": {
+          "visible": true, "pointSize": 1, "pointShape": "circle", "decayTime": 1000,
+          "colorMode": "colormap", "colorField": "z", "colorMap": "turbo", "explicitAlpha": 0.4}
+      },
+      "layers": {},
+      "publish": {},
+      "imageMode": {}
+    }
+  },
+  "globalVariables": {}, "userNodes": {}, "playbackConfig": {"speed": 1},
+  "layout": "3D!tube"
+}

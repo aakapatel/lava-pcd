@@ -1,0 +1,24 @@
+{
+ "image": "foxglove_topview.png",
+ "bag": "April2025/Iceland_Apr_25/day2/first_long_flight",
+ "topic": "/shafterx2/dlio/odom_node/pointcloud/deskewed",
+ "viewer": "Lichtblick (open-source Foxglove 3D panel)",
+ "settings": {
+  "colorMode": "colormap",
+  "colorField": "z",
+  "colorMap": "turbo",
+  "opacity": 0.4,
+  "pointSize": 1,
+  "decayTime": 1000,
+  "valueRange": "auto"
+ },
+ "theta_deg": 31.32,
+ "target_odom": [
+  110.6,
+  46.0
+ ],
+ "px_per_m": 17.800000000000004,
+ "cx": 3000.0,
+ "cy": 1090.0,
+ "fit_iou": 0.9672805292329698
+}
